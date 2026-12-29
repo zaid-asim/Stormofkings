@@ -41,3 +41,29 @@ All timestamps are UTC. Secrets, tokens, credentials, and raw private chain-of-t
 
 ### Git Sync
 - Branch: `main` -> `origin/main` (initial commit staged and pushed immediately after writing these log files).
+
+---
+
+## Session 001 — Turn 2 — 2026-12-29T17:05:45Z (Save `docs/01_GDD.md`, Add Generic Villagers Addendum & Cross-Spec Analysis)
+
+### High-Level Rationale
+- Checked `git status` and `git log` first per `AGENTS.md` (clean repo at `ee3f237`).
+- Saved the full v1.0 `docs/01_GDD.md` document exactly as provided, adding a clearly separated `Owner Addendum (2026-12-29): Generic Villagers` so the user's new requirement is locked in without altering the original v1.0 text.
+- Created `docs/01_GDD_ANALYSIS.md` to capture every concrete delta between `01_GDD.md` and higher-priority `AGENTS.md` (`05_AI_RULES_AND_GUARDRAILS.md`) — including the exact `248 KB` `MediaArena` match, `step_progress` `255..0` vs `0..15`, Y-sort key, packed struct ban, integer-only formulas, zero-click audio slewing, A/B save slots, and generic villager RAM/congestion design notes.
+- Did NOT create stub files for `02_ENGINE_SPEC.md`, `03_SYNTH_SPEC.md`, or `04_ART_AND_ANIM.md`.
+- Kept all files inside the Git repository (nothing written to the Antigravity brain directory).
+
+### Commands Executed
+1. `git status && git log -n 5 --oneline` (cwd: `/home/antigravity/zaid-asim/Stormofkings`)
+   - Exit code: `0`
+   - Clean working tree on `main` at commit `ee3f237`.
+
+### Files Created / Modified
+- Created `docs/01_GDD.md` — Complete v1.0 Master Game Design & Technical Architecture Document + Owner Addendum for Generic Villagers.
+- Created `docs/01_GDD_ANALYSIS.md` — Cross-spec reconciliation matrix (`01_GDD.md` vs `AGENTS.md`) and Generic Villagers engineering notes.
+- Appended `logs/action_log.md` — This Turn 2 log entry.
+- Appended `logs/chat_transcript.md` — Verbatim Turn 2 prompt and response.
+
+### Git Sync
+- Previous commit: `ee3f237`.
+- Staged, committed, and pushed to `origin/main` immediately after updating logs.
