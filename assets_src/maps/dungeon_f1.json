@@ -1,0 +1,337 @@
+{
+  "name": "dungeon_f1",
+  "template_id": "ROOM_ID_DUNGEON_F1",
+  "width": 48,
+  "height": 48,
+  "is_dungeon": true,
+  "default_zone": "ZONE_DUNGEON",
+  "default_space": "SPACE_STONE_CHAMBER",
+  "spawn_x": 23,
+  "spawn_y": 44,
+  "spawn_z": 0,
+  "legend": {
+    ".": {
+      "tile": "TILE_GRASS",
+      "elev": 0
+    },
+    "\"": {
+      "tile": "TILE_GRASS_TALL",
+      "elev": 0
+    },
+    ",": {
+      "tile": "TILE_PATH",
+      "elev": 0
+    },
+    ":": {
+      "tile": "TILE_COBBLESTONE",
+      "elev": 0
+    },
+    "~": {
+      "tile": "TILE_WATER",
+      "elev": 0
+    },
+    "^": {
+      "tile": "TILE_CLIFF_WALL",
+      "elev": 0
+    },
+    "U": {
+      "tile": "TILE_STAIRS_N_UP",
+      "elev": 0
+    },
+    "D": {
+      "tile": "TILE_STAIRS_S_DOWN",
+      "elev": 0
+    },
+    "#": {
+      "tile": "TILE_HOUSE_WALL",
+      "elev": 0
+    },
+    "R": {
+      "tile": "TILE_HOUSE_ROOF",
+      "elev": 0
+    },
+    "T": {
+      "tile": "TILE_DOOR_TEMPLE",
+      "elev": 0
+    },
+    "X": {
+      "tile": "TILE_DOOR_DUNGEON_EXIT",
+      "elev": 0
+    },
+    "H": {
+      "tile": "TILE_DOOR_HOUSE",
+      "elev": 0
+    },
+    "S": {
+      "tile": "TILE_DOOR_SMITH",
+      "elev": 0
+    },
+    "G": {
+      "tile": "TILE_DOOR_GYM",
+      "elev": 0
+    },
+    "=": {
+      "tile": "TILE_BRIDGE_DECK",
+      "elev": 1
+    },
+    "i": {
+      "tile": "TILE_TORCH",
+      "elev": 0
+    },
+    "F": {
+      "tile": "TILE_FORGE",
+      "elev": 0
+    },
+    "Q": {
+      "tile": "TILE_SOUP_POT",
+      "elev": 0
+    },
+    "M": {
+      "tile": "TILE_MIRROR",
+      "elev": 0
+    },
+    "P": {
+      "tile": "TILE_PILLAR",
+      "elev": 0
+    },
+    "Y": {
+      "tile": "TILE_TREE",
+      "elev": 0
+    },
+    "_": {
+      "tile": "TILE_DUNG_FLOOR",
+      "elev": 0
+    },
+    "W": {
+      "tile": "TILE_DUNG_WALL",
+      "elev": 0
+    },
+    "e": {
+      "tile": "TILE_DUNG_EARTH",
+      "elev": 0
+    },
+    "s": {
+      "tile": "TILE_DUNG_SANDSTONE",
+      "elev": 0
+    },
+    "b": {
+      "tile": "TILE_DUNG_BASALT",
+      "elev": 0
+    },
+    "o": {
+      "tile": "TILE_DUNG_OBSIDIAN",
+      "elev": 0
+    },
+    "r": {
+      "tile": "TILE_DUNG_RUBBLE",
+      "elev": 0
+    },
+    "C": {
+      "tile": "TILE_CHEST_CLOSED",
+      "elev": 0
+    },
+    "O": {
+      "tile": "TILE_CHEST_OPEN",
+      "elev": 0
+    },
+    "+": {
+      "tile": "TILE_GYM_FLOOR",
+      "elev": 0
+    },
+    "!": {
+      "tile": "TILE_SIGNPOST",
+      "elev": 0
+    },
+    "*": {
+      "tile": "TILE_FLOWER",
+      "elev": 0
+    }
+  },
+  "grid": [
+    "WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW",
+    "WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW",
+    "WWWWWWWWWWWWWWWWWWW__________WWWWWWWWWWWWWWWWWWW",
+    "WWWWWWWWWWWWWWWWWWWi_C____C_iWWWWWWWWWWWWWWWWWWW",
+    "WWWWWWWWWWWWWWWWWWW__________WWWWWWWWWWWWWWWWWWW",
+    "WWWWWWWWWWWWWWWWWWWWWWWooWWWWWWWWWWWWWWWWWWWWWWW",
+    "WWWi__________i__________________i__________iWWW",
+    "WWW_______r__________________________r_______WWW",
+    "WWW__________________________________________WWW",
+    "WWW___WWWsWWWWeWWWWWWW____WWWWWWWeWWWWbWWW___WWW",
+    "WWW___W___i_WWeWWWWWWW____WWWWWWWeWWi__C_W___WWW",
+    "WWW___s_C___WWeWWWWWWW____WWWWWWWeWW_____b___WWW",
+    "WWW___W_____WWeWWWWWWW____WWWWWWWeWW___C_W___WWW",
+    "WWW_r_WWWWWWWWeWWWWWWW____WWWWWWWeWWWWWWWW_r_WWW",
+    "WWW___WWWWWWWi____________________iWWWWWWW___WWW",
+    "WWW___WWWWWWW______________________WWWWWWW___WWW",
+    "WWWi__WWWWWWW______________________WWWWWWW__iWWW",
+    "WWW___WWWWWWW___WWWWWWW__WWWWWWW___WWWWWWW___WWW",
+    "WWW___WC____W___WWWWWWW__WWWWWWW___W_____W___WWW",
+    "WWW___e_____e___WWi__________iWW___e_____e___WWW",
+    "WWW___W__i__W___WW____________WW___W_____W___WWW",
+    "WWW___WWWWWWW___WW__P______P__WW___WWWWWWW___WWW",
+    "WWW__________________________________________WWW",
+    "WWW____________________C_____________________WWW",
+    "WWW__________________________________________WWW",
+    "WWW___WWWWWWW___WW__P______P__WW___WWWWWWW___WWW",
+    "WWW___W_____W___WW____________WW___W__i__W___WWW",
+    "WWW___e_____e___WWi__________iWW___e_____e___WWW",
+    "WWW___W_____W___WWWWWWW__WWWWWWW___W____CW___WWW",
+    "WWW___WWWWWWW___WWWWWWW__WWWWWWW___WWWWWWW___WWW",
+    "WWWi__WWWWWWW______________________WWWWWWW__iWWW",
+    "WWW___WWWWWWW______________________WWWWWWW___WWW",
+    "WWW___WWWWWWWi____________________iWWWWWWW___WWW",
+    "WWW___Wi__eeWWeWWWWWWW____WWWWWWWeWW____iW___WWW",
+    "WWW_r_e_C_eeWWeWWWWWWW____WWWWWWWeWW___C_e_r_WWW",
+    "WWW___W___eeWWeWWWWWWW____WWWWWWWeWW_____W___WWW",
+    "WWW___WWWeWWWWeWWWWWWW____WWWWWWWeWWWWsWWW___WWW",
+    "WWW__________________________________________WWW",
+    "WWW_______________r__________r_______________WWW",
+    "WWWi__________i__________________i__________iWWW",
+    "WWWWWWWWWWWWWWWWWW____________WWWWWWWWWWWWWWWWWW",
+    "WWWWWWWWWWWWWWWWWW__i______i__WWWWWWWWWWWWWWWWWW",
+    "WWWWWWWWWWWWWWWWWW_P________P_WWWWWWWWWWWWWWWWWW",
+    "WWWWWWWWWWWWWWWWWW____________WWWWWWWWWWWWWWWWWW",
+    "WWWWWWWWWWWWWWWWWW__i______i__WWWWWWWWWWWWWWWWWW",
+    "WWWWWWWWWWWWWWWWWW____________WWWWWWWWWWWWWWWWWW",
+    "WWWWWWWWWWWWWWWWWWWWWWWXXWWWWWWWWWWWWWWWWWWWWWWW",
+    "WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW"
+  ],
+  "bridges": [],
+  "portals": [
+    {
+      "src_x": 23,
+      "src_y": 46,
+      "dst_room_id": "ROOM_ID_VILLAGE",
+      "dst_x": 19,
+      "dst_y": 9,
+      "dst_z": 1,
+      "dst_dir": "DIR_SOUTH",
+      "is_major_zone": true
+    },
+    {
+      "src_x": 24,
+      "src_y": 46,
+      "dst_room_id": "ROOM_ID_VILLAGE",
+      "dst_x": 20,
+      "dst_y": 9,
+      "dst_z": 1,
+      "dst_dir": "DIR_SOUTH",
+      "is_major_zone": true
+    }
+  ],
+  "spawns": [
+    {
+      "actor_kind": "ACTOR_STALKER",
+      "subtype": "STALKER_HUNTER",
+      "tile_x": 23,
+      "tile_y": 7,
+      "elevation_z": 0,
+      "facing_dir": "DIR_EAST"
+    },
+    {
+      "actor_kind": "ACTOR_STALKER",
+      "subtype": "STALKER_TRAPPER",
+      "tile_x": 43,
+      "tile_y": 23,
+      "elevation_z": 0,
+      "facing_dir": "DIR_SOUTH"
+    },
+    {
+      "actor_kind": "ACTOR_MOB",
+      "subtype": "MOB_SLIME",
+      "tile_x": 7,
+      "tile_y": 7,
+      "elevation_z": 0,
+      "facing_dir": "DIR_SOUTH"
+    },
+    {
+      "actor_kind": "ACTOR_MOB",
+      "subtype": "MOB_SLIME",
+      "tile_x": 39,
+      "tile_y": 7,
+      "elevation_z": 0,
+      "facing_dir": "DIR_SOUTH"
+    },
+    {
+      "actor_kind": "ACTOR_MOB",
+      "subtype": "MOB_SLIME",
+      "tile_x": 14,
+      "tile_y": 24,
+      "elevation_z": 0,
+      "facing_dir": "DIR_WEST"
+    },
+    {
+      "actor_kind": "ACTOR_MOB",
+      "subtype": "MOB_SLIME",
+      "tile_x": 33,
+      "tile_y": 24,
+      "elevation_z": 0,
+      "facing_dir": "DIR_EAST"
+    },
+    {
+      "actor_kind": "ACTOR_MOB",
+      "subtype": "MOB_SCARAB",
+      "tile_x": 4,
+      "tile_y": 28,
+      "elevation_z": 0,
+      "facing_dir": "DIR_NORTH"
+    },
+    {
+      "actor_kind": "ACTOR_MOB",
+      "subtype": "MOB_SCARAB",
+      "tile_x": 43,
+      "tile_y": 30,
+      "elevation_z": 0,
+      "facing_dir": "DIR_NORTH"
+    },
+    {
+      "actor_kind": "ACTOR_MOB",
+      "subtype": "MOB_SCARAB",
+      "tile_x": 23,
+      "tile_y": 31,
+      "elevation_z": 0,
+      "facing_dir": "DIR_WEST"
+    },
+    {
+      "actor_kind": "ACTOR_MOB",
+      "subtype": "MOB_BAT",
+      "tile_x": 10,
+      "tile_y": 23,
+      "elevation_z": 0,
+      "facing_dir": "DIR_EAST"
+    },
+    {
+      "actor_kind": "ACTOR_MOB",
+      "subtype": "MOB_BAT",
+      "tile_x": 37,
+      "tile_y": 23,
+      "elevation_z": 0,
+      "facing_dir": "DIR_WEST"
+    },
+    {
+      "actor_kind": "ACTOR_MOB",
+      "subtype": "MOB_BAT",
+      "tile_x": 23,
+      "tile_y": 15,
+      "elevation_z": 0,
+      "facing_dir": "DIR_SOUTH"
+    },
+    {
+      "actor_kind": "ACTOR_MOB",
+      "subtype": "MOB_BONE_GUARD",
+      "tile_x": 21,
+      "tile_y": 23,
+      "elevation_z": 0,
+      "facing_dir": "DIR_SOUTH"
+    },
+    {
+      "actor_kind": "ACTOR_MOB",
+      "subtype": "MOB_BONE_GUARD",
+      "tile_x": 26,
+      "tile_y": 23,
+      "elevation_z": 0,
+      "facing_dir": "DIR_SOUTH"
+    }
+  ]
+}

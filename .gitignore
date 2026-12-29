@@ -1,0 +1,26 @@
+# Temporary build outputs & dev previews
+build/
+*.o
+*.d
+*.a
+*.exe
+*.out
+*.tmp
+temp_*.png
+temp_*.wav
+preview_*.png
+preview_*.wav
+
+# OS / Editor clutter
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+*~
+
+# Keep versioned GitHub Pages builds, launcher, docs, sources, assets, and logs
+!builds/
+!builds/v*/
+!builds/v*/**
+!index.html
+!.nojekyll

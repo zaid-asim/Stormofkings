@@ -394,3 +394,21 @@ All music and sound effects are synthesized live from integer/fixed-point math a
 > - No robotic speech/talking blips or animated flapping dialogue mouths when interacting.
 > - Total entity RAM must remain inside the strict Tier 1 budget (≤ 350 KB total; `Actor` ≤ 48 bytes; zero heap allocations after `engine_init()`).
 > - Exact count, schedule archetype pool, and ambient dialogue tables to be finalized in `docs/02_ENGINE_SPEC.md` and `docs/04_ART_AND_ANIM.md`.
+
+
+---
+
+## v1.1 Locked Spec Patches (2026-12-29 — Overrides Above)
+
+See [`PHASE0_LOCKED_DECISIONS.md`](PHASE0_LOCKED_DECISIONS.md) for the full binding patch table:
+- **Official Title:** `Zaid Asim` (strict zero-slogan rule).
+- **Character Customization:** 8 compact bytes (`body`, `skin`, `hair_style`, `hair_color`, `tunic`, `boots`, `cloak`, `reserved`) + 12-char ASCII name; New Profile, House Mirror, Lina's Tailor Shop.
+- **Day/Night & Sleep:** 10 real-world min total (`06:00–17:59` = 7.5 min, `18:00–21:59` = 1.5 min, `22:00–00:00` = 1.0 min). Sleeping heals/buffs/saves and NEVER skips the day. Midnight `00:00` inside a dungeon wakes you safely at Dawn with **100% loot intact** (loot drops only on Downed + 5-sec Forfeit).
+- **Mid-Day Dungeon Persistence:** Dug walls & opened chests persist all day across exit/re-entry; reset at `00:00`.
+- **Dungeon Dash:** Double-tap same D-Pad direction within `12` ticks → 1-tile Dash (`6t`, `24t` cooldown).
+- **Sword Hit 3:** Tiers 1–2 = 2-tile thrust; Tiers 3–4 = `3×3` spin (Tier 4 adds 2-tile shockwave at full Hearts). Active phase locked strictly to `anim_phase 48..144`.
+- **Co-op:** Pass-through in 1-tile tunnels; friendly fire OFF; `75t` post-hit i-frames + 1-tile knockback; Gym `B` Dodge Roll (`6t`, `8t` i-frames, `30t` cd); last-pressed diagonal axis wins.
+- **Darkness:** Dimmed explored map memory outside `7`-tile radius (`9` with Sera), hiding live Stalkers/mobs.
+- **Mobs:** Temple Slime (4 HP, 1 H, 20t), Ruin Scarab (3 HP, 1 H, 14t), Cave Bat (2 HP, 1 H, 12t), Bone Guard (8 HP, 2 H, 16t, frontal block).
+- **Economy & Scaling:** Upgrades `150/450/1200` Gems; Soups `25–50`; Furniture/Outfits `40–300`; Floor `F>=4`: `+1` HP per 3 floors (cap 2×), 3 Stalkers, `+15%` Gems/floor (cap `+150%`).
+- **Ambient Villagers:** `12` fixed deterministic ROM villagers (`8` Tier 0), silent 1-line text on `A`, soft pass-through/yield, outdoor Village/Soup Stall/Temple steps/Gym crowd. Named villager homes are enterable.

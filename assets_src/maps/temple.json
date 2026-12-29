@@ -1,0 +1,237 @@
+{
+  "name": "temple",
+  "template_id": "ROOM_ID_TEMPLE",
+  "width": 24,
+  "height": 20,
+  "is_dungeon": false,
+  "default_zone": "ZONE_TEMPLE",
+  "default_space": "SPACE_STONE_CHAMBER",
+  "spawn_x": 11,
+  "spawn_y": 16,
+  "spawn_z": 0,
+  "legend": {
+    ".": {
+      "tile": "TILE_GRASS",
+      "elev": 0
+    },
+    "\"": {
+      "tile": "TILE_GRASS_TALL",
+      "elev": 0
+    },
+    ",": {
+      "tile": "TILE_PATH",
+      "elev": 0
+    },
+    ":": {
+      "tile": "TILE_COBBLESTONE",
+      "elev": 0
+    },
+    "~": {
+      "tile": "TILE_WATER",
+      "elev": 0
+    },
+    "^": {
+      "tile": "TILE_CLIFF_WALL",
+      "elev": 0
+    },
+    "U": {
+      "tile": "TILE_STAIRS_N_UP",
+      "elev": 0
+    },
+    "D": {
+      "tile": "TILE_STAIRS_S_DOWN",
+      "elev": 0
+    },
+    "#": {
+      "tile": "TILE_HOUSE_WALL",
+      "elev": 0
+    },
+    "R": {
+      "tile": "TILE_HOUSE_ROOF",
+      "elev": 0
+    },
+    "T": {
+      "tile": "TILE_DOOR_TEMPLE",
+      "elev": 0
+    },
+    "X": {
+      "tile": "TILE_DOOR_DUNGEON_EXIT",
+      "elev": 0
+    },
+    "H": {
+      "tile": "TILE_DOOR_HOUSE",
+      "elev": 0
+    },
+    "S": {
+      "tile": "TILE_DOOR_SMITH",
+      "elev": 0
+    },
+    "G": {
+      "tile": "TILE_DOOR_GYM",
+      "elev": 0
+    },
+    "=": {
+      "tile": "TILE_BRIDGE_DECK",
+      "elev": 1
+    },
+    "i": {
+      "tile": "TILE_TORCH",
+      "elev": 0
+    },
+    "F": {
+      "tile": "TILE_FORGE",
+      "elev": 0
+    },
+    "Q": {
+      "tile": "TILE_SOUP_POT",
+      "elev": 0
+    },
+    "M": {
+      "tile": "TILE_MIRROR",
+      "elev": 0
+    },
+    "P": {
+      "tile": "TILE_PILLAR",
+      "elev": 0
+    },
+    "Y": {
+      "tile": "TILE_TREE",
+      "elev": 0
+    },
+    "_": {
+      "tile": "TILE_DUNG_FLOOR",
+      "elev": 0
+    },
+    "W": {
+      "tile": "TILE_DUNG_WALL",
+      "elev": 0
+    },
+    "e": {
+      "tile": "TILE_DUNG_EARTH",
+      "elev": 0
+    },
+    "s": {
+      "tile": "TILE_DUNG_SANDSTONE",
+      "elev": 0
+    },
+    "b": {
+      "tile": "TILE_DUNG_BASALT",
+      "elev": 0
+    },
+    "o": {
+      "tile": "TILE_DUNG_OBSIDIAN",
+      "elev": 0
+    },
+    "r": {
+      "tile": "TILE_DUNG_RUBBLE",
+      "elev": 0
+    },
+    "C": {
+      "tile": "TILE_CHEST_CLOSED",
+      "elev": 0
+    },
+    "O": {
+      "tile": "TILE_CHEST_OPEN",
+      "elev": 0
+    },
+    "+": {
+      "tile": "TILE_GYM_FLOOR",
+      "elev": 0
+    },
+    "!": {
+      "tile": "TILE_SIGNPOST",
+      "elev": 0
+    },
+    "*": {
+      "tile": "TILE_FLOWER",
+      "elev": 0
+    }
+  },
+  "grid": [
+    "WWWWWWWWWWWWWWWWWWWWWWWW",
+    "WWWWWWWWWWWWWWWWWWWWWWWW",
+    "WW_______::::::_______WW",
+    "WW_*____i::DD::i____*_WW",
+    "WW__!_P__::::::__P_!__WW",
+    "WW_______::::::_______WW",
+    "WW_______::::::_______WW",
+    "WW^^^^^^^^UUUU^^^^^^^^WW",
+    "WW________::::________WW",
+    "WW_i______::::______i_WW",
+    "WW____P___::::___P____WW",
+    "WW________::::________WW",
+    "WW______!_::::_!______WW",
+    "WW____P___::::___P____WW",
+    "WW_i______::::______i_WW",
+    "WW________::::________WW",
+    "WW____P___::::___P____WW",
+    "WW________::::________WW",
+    "WWWWWWWWWWWTTWWWWWWWWWWW",
+    "WWWWWWWWWWWWWWWWWWWWWWWW"
+  ],
+  "elev_grid": [
+    "000000000000000000000000",
+    "000000000000000000000000",
+    "001111111111111111111100",
+    "001111111111111111111100",
+    "001111111111111111111100",
+    "001111111111111111111100",
+    "001111111111111111111100",
+    "000000000000000000000000",
+    "000000000000000000000000",
+    "000000000000000000000000",
+    "000000000000000000000000",
+    "000000000000000000000000",
+    "000000000000000000000000",
+    "000000000000000000000000",
+    "000000000000000000000000",
+    "000000000000000000000000",
+    "000000000000000000000000",
+    "000000000000000000000000",
+    "000000000000000000000000",
+    "000000000000000000000000"
+  ],
+  "bridges": [],
+  "portals": [
+    {
+      "src_x": 11,
+      "src_y": 18,
+      "dst_room_id": "ROOM_ID_VILLAGE",
+      "dst_x": 31,
+      "dst_y": 10,
+      "dst_z": 1,
+      "dst_dir": "DIR_SOUTH",
+      "is_major_zone": true
+    },
+    {
+      "src_x": 12,
+      "src_y": 18,
+      "dst_room_id": "ROOM_ID_VILLAGE",
+      "dst_x": 32,
+      "dst_y": 10,
+      "dst_z": 1,
+      "dst_dir": "DIR_SOUTH",
+      "is_major_zone": true
+    },
+    {
+      "src_x": 11,
+      "src_y": 3,
+      "dst_room_id": "ROOM_ID_DUNGEON_F1",
+      "dst_x": 23,
+      "dst_y": 44,
+      "dst_z": 0,
+      "dst_dir": "DIR_NORTH",
+      "is_major_zone": true
+    },
+    {
+      "src_x": 12,
+      "src_y": 3,
+      "dst_room_id": "ROOM_ID_DUNGEON_F1",
+      "dst_x": 24,
+      "dst_y": 44,
+      "dst_z": 0,
+      "dst_dir": "DIR_NORTH",
+      "is_major_zone": true
+    }
+  ]
+}

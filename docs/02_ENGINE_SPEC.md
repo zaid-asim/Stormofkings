@@ -409,3 +409,20 @@ bool     hal_audio_init(uint32_t sample_rate, uint8_t channels, HalAudioCallback
 | `make android` | `hal_android.c` | Tier 2/3 OpenGL ES 2.0/3.0 | UDP LAN + Android BT + WS Relay | Native `.so` inside lightweight APK |
 | `make watch` | `hal_watch.c` | Tier 0 Zoomed 7×7 4bpp | BLE GATT + Companion Relay | Ultra-tiny Native Watch Binary |
 | `make server` | `hal_headless.c` | None (Headless) | UDP + WebSocket Relay Host | Less than 128 KB Dedicated Server |
+
+
+---
+
+## v1.1 Locked Spec Patches (2026-12-29 — Overrides Above)
+
+See [`PHASE0_LOCKED_DECISIONS.md`](PHASE0_LOCKED_DECISIONS.md):
+- **Title:** `Zaid Asim` (zero slogans).
+- **ROM + Delta `RoomInstance`:** Static base maps live in `const` ROM arrays; each live `RoomInstance` stores ONLY `dug_open` (`288 B`), `chest_opened` (`32 B`), `damaged_tiles[32]` (`128 B`), keeping Tier 1 `≤ 350 KB` and 16-room headless server `≤ 128 KB`.
+- **Bridges:** Compact ROM `BridgeSpan` overlay list per room for `z=0` under `z=1`.
+- **Multi-Goal Flow Fields:** Removed from `RoomInstance`; computed sequentially inside `FrameScratchArena` (up to `64×64 = 4,096 B`), honoring `elevation_z` and stair directions.
+- **Entity Pools & `TileMaterialDef`:** Global fixed `SessionArena` pools tagged with `room_id`; static tile flags in `const TileMaterialDef tile_defs[256]`.
+- **Exact Step Math:** `STEP_MAX = 240` (Walk `20`, Dash `40`, Stairs/Patrol `15`, Hunt `24`, Investigate `19`).
+- **Fixed-Timestep Clamp:** Clamp `accumulator_us` to `SIM_TICK_US - 1` when `MAX_CATCHUP_TICKS` hits so `alpha` never wraps `uint8_t`.
+- **Zero `__attribute__((packed))`:** Use explicit Little-Endian byte packers everywhere.
+- **Canonical Formats:** `RpakEntry = 24 B`; A/B saves `save_a.bin` / `save_b.bin` with CRC32; Cloud Sync Code `K7M2-9P4X` + 6-digit PIN + salted KDF + rate-limit + TTL + SHA-256.
+- **Multiplayer Cleanup:** Companion reassigns or returns to Village on disconnect/forfeit; dropped loot clears when no living players remain; host disconnect ends session and immediately saves every guest's `PlayerProfile`.

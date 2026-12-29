@@ -288,3 +288,30 @@ Before merging any AI-generated module, sprite, or music track into your main br
 * Art Discipline Verified (zero mixels, zero blurry AA edges, strict 16-color hue-shifted Tier 0/1 palettes, passed `rpak_packer`)?
 
 You now have the complete, bulletproof 5-Document Engineering Suite (`01_GDD.md` through `05_AI_RULES_AND_GUARDRAILS.md`). Every rule is concrete, testable, and ready to drop straight into your repository to keep both human and AI development locked at AAA bare-metal quality.
+
+
+---
+
+## v1.1 Locked Patch Addendum (2026-12-29 — Binding Override)
+
+Read [`docs/PHASE0_LOCKED_DECISIONS.md`](docs/PHASE0_LOCKED_DECISIONS.md) alongside this constitution. Key binding overrides:
+1. **Official Title & Zero-Slogan Rule:** Official title is **`Zaid Asim`**. NEVER add slogans, subtitles, or greetings (e.g., "Welcome to the Village", "The Legend of Zaid Asim").
+2. **Character Customization:** 8 compact bytes inside `PlayerProfile` (`body_archetype`, `skin_tone`, `hair_style`, `hair_color`, `tunic_palette`, `boots_accent`, `cloak_style`, `reserved_flags`) + 12-byte ASCII name; accessible on New Profile, House Mirror, and Lina's Tailor Shop.
+3. **Log Rotation:** Write verbatim transcripts into `logs/sessions/session_NNN_*.md` indexed by `logs/INDEX.md` (legacy Turns 1–4 remain in `logs/chat_transcript.md`).
+4. **GitHub Pages Previews:** Every playable milestone publishes a standalone HTML5/WASM build into `builds/vN/` (`index.html`, `.js`, `.wasm`, `.rpak`) and updates root `index.html` (newest first, `.nojekyll` present).
+5. **Exact Step Math:** `STEP_MAX = 240` (Walk `20` = 12t, Dash `40` = 6t, Stairs/Patrol `15` = 16t, Hunt `24` = 10t, Investigate `19` = 13t).
+6. **Zero `__attribute__((packed))`:** Natural C structs in RAM; explicit Little-Endian byte packers on wire/disk.
+7. **ROM + Delta `RoomInstance` & Scratch Flow-Fields:** Read-only `const` ROM base maps + `< 1.5 KB` mutable delta per room; sequential BFS in `FrameScratchArena` (up to `64×64`).
+8. **Zero-Portrait Pure Pokémon Dialogue:** Full-width bottom text box, silent text reveal, zero talking blips, optional paper-scroll tick defaults OFF.
+9. **Short Night & Zero-Penalty Midnight:** 10-min day (`7.5m` day, `1.5m` dusk, `1.0m` night); sleep never skips the day; reaching `00:00` in a dungeon wakes you safely in bed with 100% loot intact.
+10. **Double-Tap Dungeon Dash:** Tap-release-tap same direction within `12` ticks (`200 ms`) triggers 1-tile Dash (`6t`, `24t` cooldown); `A = Sword`, `B = Pickaxe`, `Start = Pause/Map`.
+11. **Use Parallel Subagents for Major Tasks:** Delegate independent modules, tools, art/map generators, DSP audio, renderer backends, and audits to multiple parallel subagents (`invoke_subagent`) to achieve higher quality, thoroughness, and verification. Give each subagent strict non-overlapping file ownership and verify all outputs together under strict ISO C99 + ASan/UBSan + forbidden-symbol grep gates before committing.
+12. **Persist Every New User Rule into `AGENTS.md`:** Whenever the user specifies a new standing preference, workflow rule, or engineering constraint, append it to `AGENTS.md`, mirror it byte-for-byte to `docs/05_AI_RULES_AND_GUARDRAILS.md`, and log it in `logs/action_log.md`.
+13. **Hand-Crafted Pixel-by-Pixel Animations & Mandatory Visual Inspection:** Craft every animation frame by frame (explicit pixel-by-pixel stepping for feet, arms, chest breathing, sword arcs, pickaxe swings, and Stalker motion — zero lazy copy/shift/blob shortcuts or overlapping artifacts). Always render zoomed contact sheets / framebuffer PNGs during builds and visually inspect them before shipping, iterating until clean.
+14. **End-of-Run Questions & Advice List:** Proceed autonomously through each run without unnecessary mid-run blocking, then conclude every completed run with a clear list of every open design/technical/art question or preference for the user's review and advice.
+15. **Mandatory Visual Craftsmanship Gate (`docs/06_VISUAL_CRAFTSMANSHIP.md`):** Follow `docs/06_VISUAL_CRAFTSMANSHIP.md` on ALL sprites, animations, tiles, dungeons, and village maps. Never draw crude geometric primitives or random noise textures; author explicit indexed pixel matrices inside `assets_src/sprites/` and `assets_src/tiles/`; craft genuine pixel-by-pixel animations (sub-pixel shading shifts, secondary lag, locked `(8,22)` foot anchor, zero duplicate-frame padding); render mandatory 3–4 px cast wall drop-shadows onto floors south/east of walls; and ALWAYS inspect `build/visual_audit/` PNG sheets before publishing any `builds/vN/`.
+16. **Recommended Compute / Effort Tier Before Tasks:** Before starting any new task, tell the user which **Gemini Helium** effort tier to select so they can conserve usage:
+    - **Low:** Huge/repetitive/mechanical tasks (boilerplate data entry, doc formatting, simple renames, routine log/git sync).
+    - **Medium (Helium Medium):** Moderate engineering tasks (standard module implementation, integration, build/test wiring, routine bug fixes).
+    - **High:** Complex tasks (tricky DSP/rendering/multi-elevation/netcode logic, subtle bug debugging, visual pixel-art polish audits).
+    - **Extra High:** Very high-stakes or critical tasks (core architecture redesigns, memory/UB security audits, hard crossplay desyncs).

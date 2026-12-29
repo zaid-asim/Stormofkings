@@ -1,0 +1,3194 @@
+#include "mod_sim.h"
+#include "mod_flowfield.h"
+#include "world_maps.h"
+#include "npc_data.h"
+#include "../hal/hal.h"
+#include "../input/mod_input.h"
+#include "../persist/mod_persist.h"
+#include "../audio/mod_audio.h"
+#include <string.h>
+
+/* Actor flag bits */
+#define AFLAG_ACTIVE       (1U << 0)
+#define AFLAG_FACE_LOCK    (1U << 1)
+#define AFLAG_SHIELD       (1U << 2)
+#define AFLAG_ALERT        (1U << 3)
+#define AFLAG_ACTION_FIRED (1U << 4)
+#define AFLAG_ENRAGED      (1U << 5)
+
+/* Direction vectors: N, E, S, W */
+static const int16_t k_dir_dx[4] = { 0, 1, 0, -1 };
+static const int16_t k_dir_dy[4] = { -1, 0, 1, 0 };
+
+/* Upgrade costs (Tiers 2 / 3 / 4) */
+static const uint16_t k_upgrade_costs[4] = { 0U, 150U, 450U, 1200U };
+
+/* Save slot names */
+static const char k_slot_a[] = "save_a.bin";
+static const char k_slot_b[] = "save_b.bin";
+
+/* Gym Guardian names (5 bosses) */
+static const char *const k_boss_names[5] = {
+    "Stone Warden",
+    "Twin Sand Serpents",
+    "Clockwork Automaton",
+    "Hollow Sentinel",
+    "Obsidian Champion"
+};
+
+/* Default player names */
+static const char *const k_default_names[MAX_LOCAL_PLAYERS] = {
+    "Zaid", "Asim", "Aria", "Kael"
+};
+
+/* Return-destination sentinels stored in menu_cursor during customization */
+#define CUSTOM_RET_MENU  1U
+#define CUSTOM_RET_PLAY  254U
+#define CUSTOM_RET_TITLE 255U
+
+/* =========================================================================
+ * Pure C99 Integer Helpers (zero mutable globals, zero library leaks)
+ * ========================================================================= */
+static int16_t sim_abs_i16(int16_t v) {
+    return (v < 0) ? (int16_t)(-v) : v;
+}
+
+static uint16_t sim_manhattan(int16_t x0, int16_t y0, int16_t x1, int16_t y1) {
+    return (uint16_t)((uint32_t)sim_abs_i16((int16_t)(x0 - x1)) +
+                      (uint32_t)sim_abs_i16((int16_t)(y0 - y1)));
+}
+
+static uint32_t sim_hash_u32(uint32_t x) {
+    x ^= x >> 16;
+    x *= 0x7FEB352DU;
+    x ^= x >> 15;
+    x *= 0x846CA68BU;
+    x ^= x >> 16;
+    return x;
+}
+
+static uint8_t sim_opposite_dir(uint8_t d) {
+    return (uint8_t)((d + 2U) & 3U);
+}
+
+static void sim_copy_str(char *dst, size_t cap, const char *src) {
+    size_t i = 0U;
+    if (dst == NULL || cap == 0U) {
+        return;
+    }
+    if (src != NULL) {
+        while (i + 1U < cap && src[i] != '\0') {
+            dst[i] = src[i];
+            i++;
+        }
+    }
+    dst[i] = '\0';
+}
+
+static char sim_lower_ascii(char c) {
+    if (c >= 'A' && c <= 'Z') {
+        return (char)(c + ('a' - 'A'));
+    }
+    return c;
+}
+
+static bool sim_str_contains_ci(const char *hay, const char *needle) {
+    size_t i;
+    if (hay == NULL || needle == NULL || needle[0] == '\0') {
+        return false;
+    }
+    for (i = 0U; hay[i] != '\0'; i++) {
+        size_t j = 0U;
+        while (hay[i + j] != '\0' && needle[j] != '\0' &&
+               sim_lower_ascii(hay[i + j]) == sim_lower_ascii(needle[j])) {
+            j++;
+        }
+        if (needle[j] == '\0') {
+            return true;
+        }
+    }
+    return false;
+}
+
+static void sim_append_u32(char *dst, size_t cap, uint32_t val) {
+    size_t len = 0U;
+    char tmp[12];
+    size_t t = 0U;
+    if (dst == NULL || cap == 0U) {
+        return;
+    }
+    while (len < cap && dst[len] != '\0') {
+        len++;
+    }
+    if (val == 0U) {
+        tmp[t++] = '0';
+    } else {
+        while (val > 0U && t < sizeof(tmp)) {
+            tmp[t++] = (char)('0' + (val % 10U));
+            val /= 10U;
+        }
+    }
+    while (t > 0U && len + 1U < cap) {
+        dst[len++] = tmp[--t];
+    }
+    dst[len] = '\0';
+}
+
+static void sim_append_str(char *dst, size_t cap, const char *src) {
+    size_t len = 0U;
+    size_t i = 0U;
+    if (dst == NULL || cap == 0U || src == NULL) {
+        return;
+    }
+    while (len < cap && dst[len] != '\0') {
+        len++;
+    }
+    while (len + 1U < cap && src[i] != '\0') {
+        dst[len++] = src[i++];
+    }
+    dst[len] = '\0';
+}
+
+static uint8_t sim_ai_state(const Actor *a) {
+    return (uint8_t)(a->ai_state_and_kind & 0x07U);
+}
+
+static uint8_t sim_ai_subtype(const Actor *a) {
+    return (uint8_t)((a->ai_state_and_kind >> 3) & 0x1FU);
+}
+
+static void sim_set_ai(Actor *a, uint8_t ai_state, uint8_t subtype) {
+    a->ai_state_and_kind = (uint8_t)((ai_state & 0x07U) | ((subtype & 0x1FU) << 3));
+}
+
+static void sim_set_ai_state(Actor *a, uint8_t ai_state) {
+    uint8_t sub = sim_ai_subtype(a);
+    sim_set_ai(a, ai_state, sub);
+}
+
+static uint8_t sim_combo_step(const Actor *a) {
+    return (uint8_t)(a->combo_step_and_queued & 0x03U);
+}
+
+static uint8_t sim_combo_queued(const Actor *a) {
+    return (uint8_t)((a->combo_step_and_queued >> 2) & 0x03U);
+}
+
+static void sim_set_combo(Actor *a, uint8_t step, uint8_t queued) {
+    a->combo_step_and_queued = (uint8_t)((step & 0x03U) | ((queued & 0x03U) << 2));
+}
+
+static void sim_emit_audio(
+    EngineContext *ctx,
+    uint8_t cmd_type,
+    uint8_t id,
+    uint8_t param_a,
+    uint8_t param_b,
+    uint16_t extra
+) {
+    AudioCmd cmd;
+    cmd.cmd_type = cmd_type;
+    cmd.id       = id;
+    cmd.param_a  = param_a;
+    cmd.param_b  = param_b;
+    cmd.extra    = extra;
+    cmd.reserved = 0U;
+    audio_push_cmd(ctx, cmd);
+}
+
+static uint8_t sim_pan_for_player(const EngineContext *ctx, uint8_t player_idx) {
+    if (ctx->local_players <= 1U) {
+        return 128U;
+    }
+    if (ctx->local_players == 2U) {
+        return (player_idx == 0U) ? 72U : 184U;
+    }
+    if (ctx->local_players == 3U) {
+        if (player_idx == 0U) { return 72U; }
+        if (player_idx == 1U) { return 184U; }
+        return 128U;
+    }
+    return ((player_idx & 1U) == 0U) ? 72U : 184U;
+}
+
+static const RomMapTemplate *sim_room_map(const EngineContext *ctx, uint8_t room_id) {
+    if (room_id >= MAX_ACTIVE_ROOMS) {
+        return NULL;
+    }
+    return world_get_map_template(ctx->rooms[room_id].template_id);
+}
+
+static bool sim_tile_has_prop(
+    const RomMapTemplate *map,
+    const RoomInstance *room,
+    int16_t x,
+    int16_t y,
+    uint16_t prop
+) {
+    uint16_t idx;
+    uint16_t tid;
+    if (map == NULL || map->cells == NULL || room == NULL) {
+        return false;
+    }
+    if (x < 0 || y < 0 || x >= (int16_t)map->width || y >= (int16_t)map->height) {
+        return false;
+    }
+    idx = (uint16_t)((uint16_t)y * (uint16_t)map->width + (uint16_t)x);
+    tid = map->cells[idx].base_tile_id;
+    if (tid >= TILE_MAT_COUNT) {
+        return false;
+    }
+    if (room_is_dug(room, idx) && (g_tile_defs[tid].prop_flags & TMAT_DIGGABLE) != 0U) {
+        return false;
+    }
+    return (g_tile_defs[tid].prop_flags & prop) != 0U;
+}
+
+static uint16_t sim_effective_tile_id(
+    const RomMapTemplate *map,
+    const RoomInstance *room,
+    int16_t x,
+    int16_t y
+) {
+    uint16_t idx;
+    uint16_t tid;
+    if (map == NULL || map->cells == NULL || room == NULL) {
+        return TILE_VOID;
+    }
+    if (x < 0 || y < 0 || x >= (int16_t)map->width || y >= (int16_t)map->height) {
+        return TILE_VOID;
+    }
+    idx = (uint16_t)((uint16_t)y * (uint16_t)map->width + (uint16_t)x);
+    tid = map->cells[idx].base_tile_id;
+    if (tid >= TILE_MAT_COUNT) {
+        return TILE_VOID;
+    }
+    if (room_is_dug(room, idx) && (g_tile_defs[tid].prop_flags & TMAT_DIGGABLE) != 0U) {
+        return TILE_DUNG_FLOOR;
+    }
+    return tid;
+}
+
+static uint8_t sim_find_chest_index(const RomMapTemplate *map, int16_t x, int16_t y) {
+    uint8_t chest_idx = 0U;
+    uint16_t wy;
+    uint16_t wx;
+    if (map == NULL || map->cells == NULL) {
+        return 0xFFU;
+    }
+    for (wy = 0U; wy < map->height; wy++) {
+        for (wx = 0U; wx < map->width; wx++) {
+            uint16_t idx = (uint16_t)(wy * map->width + wx);
+            uint16_t tid = map->cells[idx].base_tile_id;
+            if (tid < TILE_MAT_COUNT && (g_tile_defs[tid].prop_flags & TMAT_CHEST) != 0U) {
+                if ((int16_t)wx == x && (int16_t)wy == y) {
+                    return chest_idx;
+                }
+                if (chest_idx < 254U) {
+                    chest_idx++;
+                }
+            }
+        }
+    }
+    return 0xFFU;
+}
+
+static void sim_spawn_particle(
+    EngineContext *ctx,
+    uint8_t room_id,
+    uint8_t kind,
+    int32_t wx,
+    int32_t wy,
+    int16_t vx,
+    int16_t vy,
+    uint8_t ttl
+) {
+    uint8_t i;
+    uint8_t slot = 0U;
+    for (i = 0U; i < MAX_PARTICLES; i++) {
+        if (ctx->particles[i].active == 0U) {
+            slot = i;
+            break;
+        }
+        if (ctx->particles[i].ttl < ctx->particles[slot].ttl) {
+            slot = i;
+        }
+    }
+    ctx->particles[slot].active  = 1U;
+    ctx->particles[slot].room_id = room_id;
+    ctx->particles[slot].kind    = kind;
+    ctx->particles[slot].ttl     = ttl;
+    ctx->particles[slot].wx      = wx;
+    ctx->particles[slot].wy      = wy;
+    ctx->particles[slot].vx      = vx;
+    ctx->particles[slot].vy      = vy;
+}
+
+static void sim_burst_particles(
+    EngineContext *ctx,
+    uint8_t room_id,
+    uint8_t kind,
+    int16_t tile_x,
+    int16_t tile_y,
+    uint8_t count
+) {
+    uint8_t i;
+    int32_t wx = (int32_t)tile_x * TILE_UNITS + (TILE_UNITS / 2);
+    int32_t wy = (int32_t)tile_y * TILE_UNITS + (TILE_UNITS / 2);
+    for (i = 0U; i < count; i++) {
+        uint32_t h = sim_hash_u32(ctx->sim_tick_count * 17U + (uint32_t)i * 31U +
+                                  (uint32_t)tile_x * 13U + (uint32_t)tile_y * 7U);
+        int16_t vx = (int16_t)((int32_t)(h & 0x3FU) - 32);
+        int16_t vy = (int16_t)((int32_t)((h >> 6) & 0x3FU) - 44);
+        uint8_t ttl = (uint8_t)(12U + (h >> 12) % 14U);
+        sim_spawn_particle(ctx, room_id, kind, wx, wy, vx, vy, ttl);
+    }
+}
+
+static void sim_spawn_loot(
+    EngineContext *ctx,
+    uint8_t room_id,
+    uint8_t z,
+    uint8_t kind,
+    int16_t tile_x,
+    int16_t tile_y,
+    uint16_t value
+) {
+    uint8_t i;
+    uint8_t slot = 0U;
+    for (i = 0U; i < MAX_LOOT_PILES; i++) {
+        if (ctx->loot[i].active == 0U) {
+            slot = i;
+            break;
+        }
+    }
+    ctx->loot[slot].active      = 1U;
+    ctx->loot[slot].room_id     = room_id;
+    ctx->loot[slot].elevation_z = z;
+    ctx->loot[slot].kind        = kind;
+    ctx->loot[slot].tile_x      = tile_x;
+    ctx->loot[slot].tile_y      = tile_y;
+    ctx->loot[slot].value       = value;
+    ctx->loot[slot].bob_timer   = 0U;
+}
+
+static void sim_spawn_trap(
+    EngineContext *ctx,
+    uint8_t room_id,
+    uint8_t z,
+    int16_t tile_x,
+    int16_t tile_y,
+    uint8_t ttl_ticks
+) {
+    uint8_t i;
+    for (i = 0U; i < MAX_TRAPS; i++) {
+        if (ctx->traps[i].active == 0U) {
+            ctx->traps[i].active      = 1U;
+            ctx->traps[i].room_id     = room_id;
+            ctx->traps[i].elevation_z = z;
+            ctx->traps[i].ttl_ticks   = ttl_ticks;
+            ctx->traps[i].tile_x      = tile_x;
+            ctx->traps[i].tile_y      = tile_y;
+            return;
+        }
+    }
+}
+
+static void sim_add_gems(EngineContext *ctx, uint8_t player_idx, uint16_t amount) {
+    PlayerProfile *prof = &ctx->profiles[player_idx];
+    const RomMapTemplate *map = sim_room_map(ctx, ctx->players[player_idx].room_id);
+    if (map != NULL && map->is_dungeon != 0U) {
+        uint32_t total = (uint32_t)prof->gems_unbanked + (uint32_t)amount;
+        prof->gems_unbanked = (total > 65000U) ? 65000U : (uint16_t)total;
+    } else {
+        uint32_t total = (uint32_t)prof->gems_banked + (uint32_t)amount;
+        prof->gems_banked = (total > 65000U) ? 65000U : (uint16_t)total;
+    }
+    ctx->save_dirty = 1U;
+}
+
+static bool sim_spend_gems(EngineContext *ctx, uint8_t player_idx, uint16_t cost) {
+    PlayerProfile *prof = &ctx->profiles[player_idx];
+    uint32_t avail = (uint32_t)prof->gems_banked + (uint32_t)prof->gems_unbanked;
+    if (avail < (uint32_t)cost) {
+        return false;
+    }
+    if (prof->gems_banked >= cost) {
+        prof->gems_banked = (uint16_t)(prof->gems_banked - cost);
+    } else {
+        uint16_t rem = (uint16_t)(cost - prof->gems_banked);
+        prof->gems_banked = 0U;
+        prof->gems_unbanked = (uint16_t)(prof->gems_unbanked - rem);
+    }
+    ctx->save_dirty = 1U;
+    return true;
+}
+
+static uint16_t sim_scale_gem_by_floor(uint16_t base_gems, uint8_t floor_num) {
+    uint32_t bonus_pct;
+    if (floor_num <= 1U) {
+        return base_gems;
+    }
+    bonus_pct = (uint32_t)(floor_num - 1U) * 15U;
+    if (bonus_pct > 150U) {
+        bonus_pct = 150U;
+    }
+    return (uint16_t)(((uint32_t)base_gems * (100U + bonus_pct)) / 100U);
+}
+
+static void sim_save_active_profiles(EngineContext *ctx) {
+    size_t saved_offset = ctx->scratch_arena.offset;
+    uint8_t *buf = (uint8_t *)arena_alloc(&ctx->scratch_arena, 4096U, 4U);
+    if (buf != NULL) {
+        ctx->profiles[0].generation_id++;
+        (void)persist_save_profile_ab(&ctx->profiles[0], k_slot_a, k_slot_b, buf, 4096U);
+    }
+    ctx->scratch_arena.offset = saved_offset;
+    ctx->save_dirty = 0U;
+}
+
+static void sim_load_primary_profile(EngineContext *ctx) {
+    size_t saved_offset = ctx->scratch_arena.offset;
+    uint8_t *buf = (uint8_t *)arena_alloc(&ctx->scratch_arena, 4096U, 4U);
+    if (buf != NULL) {
+        PlayerProfile loaded;
+        memset(&loaded, 0, sizeof(loaded));
+        if (persist_load_profile_ab(&loaded, k_slot_a, k_slot_b, buf, 4096U)) {
+            if (loaded.max_hp >= 12U && loaded.max_hp <= 24U &&
+                loaded.sword_tier >= 1U && loaded.sword_tier <= 4U &&
+                loaded.pickaxe_tier >= 1U && loaded.pickaxe_tier <= 4U) {
+                ctx->profiles[0] = loaded;
+            }
+        }
+    }
+    ctx->scratch_arena.offset = saved_offset;
+}
+
+static bool sim_player_has_sera(const EngineContext *ctx, uint8_t player_idx) {
+    uint8_t i;
+    for (i = 0U; i < MAX_TOTAL_NPCS; i++) {
+        if (ctx->npcs_rt[i].assigned_owner == player_idx) {
+            const NpcDef *def = npc_get_def(i);
+            if (def != NULL && sim_str_contains_ci(def->name, "Sera")) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+static uint8_t sim_held_dir_from_input(const PlayerInputState *st) {
+    uint16_t pad = st->curr_pad;
+    bool u = (pad & BTN_UP) != 0U;
+    bool d = (pad & BTN_DOWN) != 0U;
+    bool l = (pad & BTN_LEFT) != 0U;
+    bool r = (pad & BTN_RIGHT) != 0U;
+    uint8_t cnt = (uint8_t)((u ? 1U : 0U) + (d ? 1U : 0U) + (l ? 1U : 0U) + (r ? 1U : 0U));
+    if (cnt == 0U) {
+        return DIR_NONE;
+    }
+    if (st->last_axis_dir < 4U) {
+        if (st->last_axis_dir == DIR_NORTH && u) { return DIR_NORTH; }
+        if (st->last_axis_dir == DIR_SOUTH && d) { return DIR_SOUTH; }
+        if (st->last_axis_dir == DIR_WEST && l)  { return DIR_WEST; }
+        if (st->last_axis_dir == DIR_EAST && r)  { return DIR_EAST; }
+    }
+    if (u) { return DIR_NORTH; }
+    if (d) { return DIR_SOUTH; }
+    if (l) { return DIR_WEST; }
+    return DIR_EAST;
+}
+
+static uint8_t sim_dir_toward(int16_t sx, int16_t sy, int16_t tx, int16_t ty) {
+    int16_t dx = (int16_t)(tx - sx);
+    int16_t dy = (int16_t)(ty - sy);
+    if (sim_abs_i16(dx) >= sim_abs_i16(dy)) {
+        return (dx >= 0) ? DIR_EAST : DIR_WEST;
+    }
+    return (dy >= 0) ? DIR_SOUTH : DIR_NORTH;
+}
+
+static bool sim_find_nearest_walkable(
+    const EngineContext *ctx,
+    uint8_t room_id,
+    int16_t cx,
+    int16_t cy,
+    uint8_t z,
+    int16_t *out_x,
+    int16_t *out_y
+) {
+    const RomMapTemplate *map = sim_room_map(ctx, room_id);
+    int16_t r;
+    if (map == NULL) {
+        return false;
+    }
+    if (cx < 0) { cx = 0; }
+    if (cy < 0) { cy = 0; }
+    if (cx >= (int16_t)map->width)  { cx = (int16_t)(map->width - 1U); }
+    if (cy >= (int16_t)map->height) { cy = (int16_t)(map->height - 1U); }
+
+    if (!sim_check_tile_collision(ctx, room_id, cx, cy, z)) {
+        *out_x = cx;
+        *out_y = cy;
+        return true;
+    }
+    for (r = 1; r <= 6; r++) {
+        int16_t dy;
+        for (dy = (int16_t)(-r); dy <= r; dy++) {
+            int16_t dx;
+            for (dx = (int16_t)(-r); dx <= r; dx++) {
+                int16_t tx = (int16_t)(cx + dx);
+                int16_t ty = (int16_t)(cy + dy);
+                if (!sim_check_tile_collision(ctx, room_id, tx, ty, z)) {
+                    *out_x = tx;
+                    *out_y = ty;
+                    return true;
+                }
+            }
+        }
+    }
+    *out_x = (int16_t)map->spawn_x;
+    *out_y = (int16_t)map->spawn_y;
+    return false;
+}
+
+static bool sim_tile_blocked_by_actor(
+    const EngineContext *ctx,
+    const Actor *mover,
+    uint8_t room_id,
+    int16_t x,
+    int16_t y,
+    uint8_t z
+) {
+    uint8_t i;
+    /* Named NPCs block players/enemies unless yielding; ambient NPCs allow soft pass-through */
+    for (i = 0U; i < MAX_TOTAL_NPCS; i++) {
+        const Actor *n = &ctx->npcs[i];
+        if ((n->actor_flags & AFLAG_ACTIVE) == 0U || n == mover) {
+            continue;
+        }
+        if (n->room_id == room_id && n->elevation_z == z &&
+            n->tile_x == x && n->tile_y == y) {
+            const NpcDef *def = npc_get_def(i);
+            if (def != NULL && def->category == 3U) {
+                /* Ambient villager: soft pass-through */
+                continue;
+            }
+            if (mover->kind == ACTOR_PLAYER && ctx->npcs_rt[i].yield_timer > 0U) {
+                continue;
+            }
+            if (mover->kind == ACTOR_NPC) {
+                continue;
+            }
+            return true;
+        }
+    }
+    /* Players pass freely through each other in 1-tile tunnels (Q7) */
+    if (mover->kind == ACTOR_STALKER ||
+        mover->kind == ACTOR_MOB || mover->kind == ACTOR_BOSS) {
+        for (i = 0U; i < MAX_ENEMIES; i++) {
+            const Actor *e = &ctx->enemies[i];
+            if ((e->actor_flags & AFLAG_ACTIVE) == 0U || e == mover) {
+                continue;
+            }
+            if (e->room_id == room_id && e->elevation_z == z &&
+                e->tile_x == x && e->tile_y == y) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+static void sim_init_room_instance(EngineContext *ctx, uint8_t room_id) {
+    RoomInstance *r = &ctx->rooms[room_id];
+    const RomMapTemplate *map = world_get_map_template(room_id);
+    memset(r, 0, sizeof(*r));
+    r->room_id     = room_id;
+    r->template_id = room_id;
+    r->day_stamp   = ctx->day_number;
+    if (map != NULL) {
+        r->width         = map->width;
+        r->height        = map->height;
+        r->default_space = map->default_space;
+        r->instance_flags = (uint8_t)(1U | ((map->is_dungeon != 0U) ? 4U : 0U));
+    }
+}
+
+static void sim_init_default_profile(PlayerProfile *prof, uint8_t slot) {
+    uint8_t i;
+    memset(prof, 0, sizeof(*prof));
+    sim_copy_str(prof->name, sizeof(prof->name), k_default_names[slot % MAX_LOCAL_PLAYERS]);
+    prof->profile_uuid          = 0x5A410001U + (uint32_t)slot;
+    prof->generation_id         = 1U;
+    prof->gems_banked           = 50U;
+    prof->gems_unbanked         = 0U;
+    prof->max_hp                = 12U;
+    prof->sword_tier            = 1U;
+    prof->pickaxe_tier          = 1U;
+    prof->armor_tier            = 1U;
+    prof->active_soup           = 0U;
+    prof->soup_charges          = 0U;
+    prof->heart_shards          = 0U;
+    prof->gym_rank              = 0U;
+    prof->dialogue_tick_enabled = 0U;
+    for (i = 0U; i < MAX_NAMED_NPCS; i++) {
+        prof->npc_friendship[i] = 1U;
+    }
+    prof->custom.body_archetype = (uint8_t)(slot & 1U);
+    prof->custom.skin_tone      = (uint8_t)(slot % 6U);
+    prof->custom.hair_style     = (uint8_t)(slot % 12U);
+    prof->custom.hair_color     = (uint8_t)((slot * 2U) % 8U);
+    prof->custom.tunic_palette  = (uint8_t)((slot * 3U) % 16U);
+    prof->custom.boots_accent   = (uint8_t)(slot % 8U);
+    prof->custom.cloak_style    = (uint8_t)(slot % 6U);
+    prof->custom.reserved_flags = 0U;
+}
+
+static void sim_spawn_player_actor(EngineContext *ctx, uint8_t idx, uint8_t room_id,
+                                   int16_t x, int16_t y, uint8_t z, uint8_t dir) {
+    Actor *p = &ctx->players[idx];
+    memset(p, 0, sizeof(*p));
+    p->entity_id     = (uint16_t)(1U + idx);
+    p->kind          = ACTOR_PLAYER;
+    p->room_id       = room_id;
+    p->elevation_z   = z;
+    p->facing_dir    = dir;
+    p->tile_x        = x;
+    p->tile_y        = y;
+    p->prev_tile_x   = x;
+    p->prev_tile_y   = y;
+    p->buffered_dir  = DIR_NONE;
+    p->revive_target = 0xFFU;
+    p->owner_id      = idx;
+    p->hp            = ctx->profiles[idx].max_hp;
+    p->max_hp        = ctx->profiles[idx].max_hp;
+    p->palette_id    = ctx->profiles[idx].custom.tunic_palette;
+    p->state         = STATE_IDLE;
+    p->actor_flags   = AFLAG_ACTIVE;
+}
+
+static void sim_sync_npc_to_schedule(EngineContext *ctx, uint8_t npc_id, bool snap) {
+    const NpcDef *def = npc_get_def(npc_id);
+    Actor *a = &ctx->npcs[npc_id];
+    const ScheduleEntry *chosen = NULL;
+    uint8_t s;
+    if (def == NULL) {
+        a->actor_flags = 0U;
+        return;
+    }
+    if (def->schedule != NULL && def->schedule_count > 0U) {
+        chosen = &def->schedule[0];
+        for (s = 0U; s < def->schedule_count; s++) {
+            if (def->schedule[s].start_minute <= ctx->world_minute) {
+                chosen = &def->schedule[s];
+            }
+        }
+    }
+    a->entity_id  = (uint16_t)(100U + npc_id);
+    a->kind       = ACTOR_NPC;
+    a->palette_id = def->look.tunic_palette;
+    a->owner_id   = 0xFFU;
+    a->actor_flags = AFLAG_ACTIVE;
+    if (a->max_hp == 0U) {
+        a->max_hp = 12U;
+        a->hp     = 12U;
+    }
+    if (chosen != NULL) {
+        uint8_t dst_room = chosen->room_id;
+        if (dst_room >= MAX_ACTIVE_ROOMS) {
+            dst_room = def->home_room;
+        }
+        if (dst_room >= MAX_ACTIVE_ROOMS) {
+            dst_room = ROOM_ID_VILLAGE;
+        }
+        if (snap || a->room_id != dst_room) {
+            a->room_id     = dst_room;
+            a->tile_x      = (int16_t)chosen->target_x;
+            a->tile_y      = (int16_t)chosen->target_y;
+            a->prev_tile_x = a->tile_x;
+            a->prev_tile_y = a->tile_y;
+            a->facing_dir  = (chosen->facing_dir < 4U) ? chosen->facing_dir : DIR_SOUTH;
+            a->step_progress = 0U;
+            a->target_x    = a->tile_x;
+            a->target_y    = a->tile_y;
+        } else {
+            a->target_x = (int16_t)chosen->target_x;
+            a->target_y = (int16_t)chosen->target_y;
+            if (a->tile_x == a->target_x && a->tile_y == a->target_y && a->step_progress == 0U) {
+                a->facing_dir = (chosen->facing_dir < 4U) ? chosen->facing_dir : DIR_SOUTH;
+            }
+        }
+        sim_set_ai(a, AI_SCHEDULE, def->category);
+    } else if (snap) {
+        const RomMapTemplate *map = sim_room_map(ctx, ROOM_ID_VILLAGE);
+        a->room_id     = ROOM_ID_VILLAGE;
+        a->tile_x      = (int16_t)((map != NULL ? map->spawn_x : 8U) + (npc_id % 5U));
+        a->tile_y      = (int16_t)((map != NULL ? map->spawn_y : 8U) + (npc_id / 8U));
+        a->prev_tile_x = a->tile_x;
+        a->prev_tile_y = a->tile_y;
+        a->facing_dir  = DIR_SOUTH;
+        sim_set_ai(a, AI_SCHEDULE, def->category);
+    }
+}
+
+static void sim_spawn_gym_boss(EngineContext *ctx) {
+    uint8_t i;
+    uint8_t slot = 0xFFU;
+    uint8_t boss_idx;
+    uint8_t party = 0U;
+    uint32_t base_hp;
+    uint32_t scaled_hp;
+    const RomMapTemplate *map = sim_room_map(ctx, ROOM_ID_GYM);
+    if (map == NULL) {
+        return;
+    }
+    for (i = 0U; i < MAX_ENEMIES; i++) {
+        if ((ctx->enemies[i].actor_flags & AFLAG_ACTIVE) != 0U &&
+            ctx->enemies[i].room_id == ROOM_ID_GYM &&
+            ctx->enemies[i].kind == ACTOR_BOSS) {
+            return; /* Already active */
+        }
+        if ((ctx->enemies[i].actor_flags & AFLAG_ACTIVE) == 0U && slot == 0xFFU) {
+            slot = i;
+        }
+    }
+    if (slot == 0xFFU) {
+        slot = 0U;
+    }
+    for (i = 0U; i < ctx->local_players; i++) {
+        if (ctx->players[i].room_id == ROOM_ID_GYM) {
+            party++;
+        }
+    }
+    if (party == 0U) {
+        party = 1U;
+    }
+    boss_idx = (uint8_t)(ctx->profiles[0].gym_rank % 5U);
+    base_hp = (uint32_t)(24U + (uint32_t)boss_idx * 10U);
+    /* Exact 1 + 0.45 * (party - 1) in integer math */
+    scaled_hp = base_hp + (base_hp * 9U * (uint32_t)(party - 1U)) / 20U;
+    if (scaled_hp > 200U) {
+        scaled_hp = 200U;
+    }
+    Actor *b = &ctx->enemies[slot];
+    memset(b, 0, sizeof(*b));
+    b->entity_id   = (uint16_t)(500U + slot);
+    b->kind        = ACTOR_BOSS;
+    b->room_id     = ROOM_ID_GYM;
+    b->elevation_z = map->spawn_z;
+    b->tile_x      = (int16_t)(map->width / 2U);
+    b->tile_y      = (int16_t)(map->height / 3U);
+    b->prev_tile_x = b->tile_x;
+    b->prev_tile_y = b->tile_y;
+    b->facing_dir  = DIR_SOUTH;
+    b->hp          = (uint8_t)scaled_hp;
+    b->max_hp      = (uint8_t)scaled_hp;
+    b->state       = STATE_IDLE;
+    b->state_timer = 90U;
+    b->palette_id  = (uint8_t)(10U + boss_idx);
+    b->actor_flags = AFLAG_ACTIVE;
+    b->owner_id    = 0xFFU;
+    b->revive_target = 0xFFU;
+    sim_set_ai(b, AI_HUNT, boss_idx);
+}
+
+static void sim_update_music_bed(EngineContext *ctx) {
+    uint8_t best_zone = ZONE_VILLAGE;
+    uint8_t best_space = SPACE_OUTDOOR;
+    uint8_t i;
+    int32_t best_prio = -1;
+
+    for (i = 0U; i < ctx->local_players; i++) {
+        uint8_t rid = ctx->players[i].room_id;
+        const RomMapTemplate *map = sim_room_map(ctx, rid);
+        if (map == NULL) {
+            continue;
+        }
+        int32_t prio = 0;
+        if (map->default_zone == ZONE_TEMPLE)  { prio = 1; }
+        if (map->default_zone == ZONE_DUNGEON) { prio = 2; }
+        if (map->default_zone == ZONE_GYM)     { prio = 3; }
+        if (prio > best_prio) {
+            best_prio  = prio;
+            best_zone  = map->default_zone;
+            best_space = map->default_space;
+        }
+    }
+
+    if (ctx->music_hysteresis_ticks > 0U) {
+        ctx->music_hysteresis_ticks--;
+        if (best_space != ctx->active_music_space && best_zone == ctx->active_music_zone) {
+            ctx->active_music_space = best_space;
+            sim_emit_audio(ctx, AUD_CMD_SET_ACOUSTIC_SPACE, best_space, 0U, 0U, 0U);
+        }
+        return;
+    }
+
+    if (best_zone != ctx->active_music_zone) {
+        ctx->active_music_zone  = best_zone;
+        ctx->active_music_space = best_space;
+        ctx->music_hysteresis_ticks = 240U; /* 4-second hysteresis lock */
+        sim_emit_audio(ctx, AUD_CMD_SET_MAJOR_ZONE, best_zone, best_space, 0U, 0U);
+    } else if (best_space != ctx->active_music_space) {
+        ctx->active_music_space = best_space;
+        sim_emit_audio(ctx, AUD_CMD_SET_ACOUSTIC_SPACE, best_space, 0U, 0U, 0U);
+    }
+}
+
+static void sim_update_fog_for_player(EngineContext *ctx, uint8_t player_idx) {
+    Actor *p = &ctx->players[player_idx];
+    const RomMapTemplate *map = sim_room_map(ctx, p->room_id);
+    RoomInstance *room;
+    int16_t radius;
+    int16_t dy;
+    int16_t dx;
+    if (map == NULL || map->is_dungeon == 0U) {
+        return;
+    }
+    room = &ctx->rooms[p->room_id];
+    radius = sim_player_has_sera(ctx, player_idx) ?
+             (int16_t)TORCH_RADIUS_SERA_TILES : (int16_t)TORCH_RADIUS_BASE_TILES;
+    for (dy = (int16_t)(-radius); dy <= radius; dy++) {
+        int16_t ty = (int16_t)(p->tile_y + dy);
+        if (ty < 0 || ty >= (int16_t)map->height) {
+            continue;
+        }
+        for (dx = (int16_t)(-radius); dx <= radius; dx++) {
+            int16_t tx = (int16_t)(p->tile_x + dx);
+            if (tx < 0 || tx >= (int16_t)map->width) {
+                continue;
+            }
+            if ((int32_t)dx * (int32_t)dx + (int32_t)dy * (int32_t)dy <=
+                (int32_t)radius * (int32_t)radius) {
+                uint16_t idx = (uint16_t)((uint16_t)ty * (uint16_t)map->width + (uint16_t)tx);
+                if (idx < (uint16_t)(sizeof(room->explored) * 8U)) {
+                    room_set_explored(room, idx);
+                }
+            }
+        }
+    }
+}
+
+static void sim_damage_player(EngineContext *ctx, uint8_t player_idx, uint8_t raw_dmg,
+                              int16_t src_x, int16_t src_y, bool is_stalker) {
+    Actor *p = &ctx->players[player_idx];
+    PlayerProfile *prof = &ctx->profiles[player_idx];
+    uint8_t dmg = raw_dmg;
+    uint8_t armor_red;
+
+    if ((p->actor_flags & AFLAG_ACTIVE) == 0U || p->state == STATE_DOWNED ||
+        p->state == STATE_FAINTED || p->invuln_ticks > 0U) {
+        return;
+    }
+
+    /* Armor trims minor mob dmg; Stalkers stay intimidating */
+    armor_red = (uint8_t)(prof->armor_tier - 1U);
+    if (is_stalker) {
+        if (dmg > 6U && armor_red >= 2U) {
+            dmg = (uint8_t)(dmg - 1U);
+        }
+    } else if (armor_red > 0U) {
+        dmg = (dmg > armor_red) ? (uint8_t)(dmg - armor_red) : 1U;
+    }
+
+    p->invuln_ticks    = POST_HIT_IFRAMES_TICKS;
+    p->hit_flash_ticks = HIT_FLASH_TICKS;
+    p->hitstop_ticks   = HITSTOP_TICKS_DEFAULT;
+    ctx->av_sync.impact_flash = 255U;
+    ctx->viewports[player_idx].shake_ticks = 8U;
+    ctx->viewports[player_idx].shake_mag   = is_stalker ? 4U : 2U;
+
+    /* 1-tile knockback onto valid walkable tile */
+    {
+        uint8_t kb_dir = sim_dir_toward(src_x, src_y, p->tile_x, p->tile_y);
+        int16_t kx = (int16_t)(p->tile_x + k_dir_dx[kb_dir]);
+        int16_t ky = (int16_t)(p->tile_y + k_dir_dy[kb_dir]);
+        if (!sim_check_tile_collision(ctx, p->room_id, kx, ky, p->elevation_z)) {
+            p->prev_tile_x   = p->tile_x;
+            p->prev_tile_y   = p->tile_y;
+            p->tile_x        = kx;
+            p->tile_y        = ky;
+            p->step_progress = STEP_MAX;
+            p->step_speed    = STEP_SPEED_DASH;
+        }
+    }
+
+    if (p->hp > dmg) {
+        p->hp = (uint8_t)(p->hp - dmg);
+        sim_emit_audio(ctx, AUD_CMD_PLAY_SFX, SFX_PLAYER_HURT,
+                       sim_pan_for_player(ctx, player_idx), 220U, 0U);
+        sim_burst_particles(ctx, p->room_id, 1U, p->tile_x, p->tile_y, 5U);
+    } else {
+        uint8_t i;
+        p->hp = 0U;
+        if (p->room_id == ROOM_ID_GYM) {
+            /* Zero loot risk in Village Gym: reset cleanly to lobby */
+            const RomMapTemplate *map = sim_room_map(ctx, ROOM_ID_GYM);
+            p->hp = p->max_hp;
+            p->state = STATE_IDLE;
+            if (map != NULL) {
+                p->tile_x = (int16_t)map->spawn_x;
+                p->tile_y = (int16_t)map->spawn_y;
+                p->prev_tile_x = p->tile_x;
+                p->prev_tile_y = p->tile_y;
+                p->step_progress = 0U;
+            }
+            sim_open_dialogue(ctx, "Defeated in the Gym. Try again.");
+            return;
+        }
+        p->state           = STATE_DOWNED;
+        p->state_timer     = DOWNED_FORFEIT_TICKS; /* 5.0 seconds */
+        p->revive_progress = 0U;
+        p->step_progress   = 0U;
+        sim_emit_audio(ctx, AUD_CMD_PLAY_SFX, SFX_DOWNED_PULSE,
+                       sim_pan_for_player(ctx, player_idx), 240U, 0U);
+
+        /* Clear Stalker aggro on downed player */
+        for (i = 0U; i < MAX_ENEMIES; i++) {
+            Actor *e = &ctx->enemies[i];
+            if ((e->actor_flags & AFLAG_ACTIVE) != 0U && e->kind == ACTOR_STALKER &&
+                e->room_id == p->room_id && e->owner_id == player_idx) {
+                e->owner_id = 0xFFU;
+                sim_set_ai_state(e, AI_PATROL);
+                e->state_timer = 0U;
+            }
+        }
+    }
+}
+
+static void sim_release_companion_if_needed(EngineContext *ctx, uint8_t owner_idx) {
+    uint8_t i;
+    for (i = 0U; i < MAX_TOTAL_NPCS; i++) {
+        if (ctx->npcs_rt[i].assigned_owner == owner_idx) {
+            ctx->npcs_rt[i].assigned_owner = 0xFFU;
+            sim_sync_npc_to_schedule(ctx, i, true);
+        }
+    }
+}
+
+static void sim_open_chest_at(EngineContext *ctx, uint8_t player_idx, int16_t cx, int16_t cy) {
+    Actor *p = &ctx->players[player_idx];
+    const RomMapTemplate *map = sim_room_map(ctx, p->room_id);
+    RoomInstance *room = &ctx->rooms[p->room_id];
+    uint8_t chest_idx = sim_find_chest_index(map, cx, cy);
+    uint16_t reward;
+    char msg[64];
+
+    if (chest_idx == 0xFFU || room_is_chest_open(room, chest_idx)) {
+        return;
+    }
+    room_set_chest_open(room, chest_idx);
+    reward = sim_scale_gem_by_floor((uint16_t)(40U + (sim_hash_u32(chest_idx + ctx->day_number) % 36U)),
+                                    (map != NULL && map->is_dungeon != 0U) ? 1U : 1U);
+    sim_add_gems(ctx, player_idx, reward);
+    sim_burst_particles(ctx, p->room_id, 1U, cx, cy, 8U);
+    sim_emit_audio(ctx, AUD_CMD_TRIGGER_FANFARE, 1U, 0U, 0U, 0U);
+    sim_emit_audio(ctx, AUD_CMD_PLAY_SFX, SFX_GEM_PICKUP,
+                   sim_pan_for_player(ctx, player_idx), 220U, 0U);
+
+    sim_copy_str(msg, sizeof(msg), "Found ");
+    sim_append_u32(msg, sizeof(msg), reward);
+    sim_append_str(msg, sizeof(msg), " Gems!");
+    if ((sim_hash_u32((uint32_t)chest_idx * 7U + ctx->day_number) & 3U) == 0U) {
+        ctx->profiles[player_idx].heart_shards++;
+        if (ctx->profiles[player_idx].heart_shards >= 4U && ctx->profiles[player_idx].max_hp < 24U) {
+            ctx->profiles[player_idx].heart_shards = 0U;
+            ctx->profiles[player_idx].max_hp = (uint8_t)(ctx->profiles[player_idx].max_hp + 2U);
+            p->max_hp = ctx->profiles[player_idx].max_hp;
+            p->hp = p->max_hp;
+            sim_append_str(msg, sizeof(msg), " +1 Heart!");
+        } else {
+            sim_append_str(msg, sizeof(msg), " +Heart Shard!");
+        }
+    }
+    sim_open_dialogue(ctx, msg);
+}
+
+static void sim_try_upgrade_smith(EngineContext *ctx, uint8_t player_idx) {
+    PlayerProfile *prof = &ctx->profiles[player_idx];
+    char msg[96];
+    /* Upgrade sword if lower or equal to pickaxe, else pickaxe */
+    if (prof->sword_tier <= prof->pickaxe_tier && prof->sword_tier < 4U) {
+        uint16_t cost = k_upgrade_costs[prof->sword_tier];
+        if (sim_spend_gems(ctx, player_idx, cost)) {
+            prof->sword_tier++;
+            sim_emit_audio(ctx, AUD_CMD_TRIGGER_FANFARE, 2U, 0U, 0U, 0U);
+            sim_copy_str(msg, sizeof(msg), "Forged Sword Tier ");
+            sim_append_u32(msg, sizeof(msg), prof->sword_tier);
+            sim_append_str(msg, sizeof(msg), ".");
+            sim_open_dialogue(ctx, msg);
+            return;
+        }
+        sim_copy_str(msg, sizeof(msg), "Next Sword: ");
+        sim_append_u32(msg, sizeof(msg), cost);
+        sim_append_str(msg, sizeof(msg), " Gems.");
+        sim_open_dialogue(ctx, msg);
+        return;
+    }
+    if (prof->pickaxe_tier < 4U) {
+        uint16_t cost = k_upgrade_costs[prof->pickaxe_tier];
+        if (sim_spend_gems(ctx, player_idx, cost)) {
+            prof->pickaxe_tier++;
+            sim_emit_audio(ctx, AUD_CMD_TRIGGER_FANFARE, 2U, 0U, 0U, 0U);
+            sim_copy_str(msg, sizeof(msg), "Forged Pickaxe Tier ");
+            sim_append_u32(msg, sizeof(msg), prof->pickaxe_tier);
+            sim_append_str(msg, sizeof(msg), ".");
+            sim_open_dialogue(ctx, msg);
+            return;
+        }
+        sim_copy_str(msg, sizeof(msg), "Next Pickaxe: ");
+        sim_append_u32(msg, sizeof(msg), cost);
+        sim_append_str(msg, sizeof(msg), " Gems.");
+        sim_open_dialogue(ctx, msg);
+        return;
+    }
+    sim_open_dialogue(ctx, "All blades and picks are master-forged.");
+}
+
+static void sim_try_drink_soup(EngineContext *ctx, uint8_t player_idx) {
+    Actor *p = &ctx->players[player_idx];
+    PlayerProfile *prof = &ctx->profiles[player_idx];
+    p->hp = p->max_hp;
+    p->state = STATE_DRINK_SOUP;
+    p->state_timer = 20U;
+    sim_burst_particles(ctx, p->room_id, 6U, p->tile_x, p->tile_y, 6U);
+    if (sim_spend_gems(ctx, player_idx, 25U)) {
+        uint8_t soup = (uint8_t)(1U + ((ctx->world_minute / 30U + player_idx) % 4U));
+        prof->active_soup = soup;
+        prof->soup_charges = 1U;
+        if (soup == 1U) {
+            sim_open_dialogue(ctx, "Spiced Root Soup! Faster digging today.");
+        } else if (soup == 2U) {
+            sim_open_dialogue(ctx, "Whisper-Herb Broth! Quieter steps.");
+        } else if (soup == 3U) {
+            sim_open_dialogue(ctx, "Iron-Bone Stew! Hearts restored & braced.");
+        } else {
+            sim_open_dialogue(ctx, "Swift-Ginger Tea! Faster dash recharge.");
+        }
+        sim_emit_audio(ctx, AUD_CMD_UI_FEEDBACK, SFX_UI_CONFIRM, 0U, 0U, 0U);
+    } else {
+        sim_open_dialogue(ctx, "Warm broth heals you. (25 Gems for buff)");
+    }
+}
+
+static bool sim_try_interact_tile_or_npc(EngineContext *ctx, uint8_t player_idx) {
+    Actor *p = &ctx->players[player_idx];
+    const RomMapTemplate *map = sim_room_map(ctx, p->room_id);
+    RoomInstance *room = &ctx->rooms[p->room_id];
+    int16_t fx = (int16_t)(p->tile_x + k_dir_dx[p->facing_dir]);
+    int16_t fy = (int16_t)(p->tile_y + k_dir_dy[p->facing_dir]);
+    uint8_t i;
+
+    /* Check NPC directly in front or standing on same tile */
+    for (i = 0U; i < MAX_TOTAL_NPCS; i++) {
+        Actor *n = &ctx->npcs[i];
+        if ((n->actor_flags & AFLAG_ACTIVE) == 0U || n->room_id != p->room_id) {
+            continue;
+        }
+        if ((n->tile_x == fx && n->tile_y == fy) ||
+            (n->tile_x == p->tile_x && n->tile_y == p->tile_y)) {
+            const NpcDef *def = npc_get_def(i);
+            n->facing_dir = sim_opposite_dir(p->facing_dir);
+            if (def == NULL) {
+                continue;
+            }
+            if (sim_str_contains_ci(def->name, "Bram")) {
+                sim_try_upgrade_smith(ctx, player_idx);
+                return true;
+            }
+            if (sim_str_contains_ci(def->name, "Tara")) {
+                sim_try_drink_soup(ctx, player_idx);
+                return true;
+            }
+            if (sim_str_contains_ci(def->name, "Lina")) {
+                ctx->custom_player_idx = player_idx;
+                ctx->custom_field = 0U;
+                ctx->menu_cursor = CUSTOM_RET_PLAY;
+                ctx->app_mode = APP_MODE_CUSTOMIZE;
+                sim_emit_audio(ctx, AUD_CMD_UI_FEEDBACK, SFX_UI_CONFIRM, 0U, 0U, 0U);
+                return true;
+            }
+            if (def->category == 1U) {
+                char msg[96];
+                if (ctx->npcs_rt[i].assigned_owner == player_idx) {
+                    ctx->npcs_rt[i].assigned_owner = 0xFFU;
+                    sim_sync_npc_to_schedule(ctx, i, true);
+                    sim_copy_str(msg, sizeof(msg), def->name);
+                    sim_append_str(msg, sizeof(msg), " returns to the village.");
+                } else if (ctx->npcs_rt[i].assigned_owner == 0xFFU) {
+                    ctx->npcs_rt[i].assigned_owner = player_idx;
+                    sim_copy_str(msg, sizeof(msg), def->name);
+                    sim_append_str(msg, sizeof(msg), " joins your party.");
+                } else {
+                    sim_copy_str(msg, sizeof(msg), def->name);
+                    sim_append_str(msg, sizeof(msg), " is already aiding another hero.");
+                }
+                sim_open_dialogue(ctx, msg);
+                return true;
+            }
+            sim_open_dialogue(ctx, def->line_default != NULL ? def->line_default : "Quiet winds today.");
+            return true;
+        }
+    }
+
+    /* Check interactive tile directly ahead */
+    if (map != NULL) {
+        if (sim_tile_has_prop(map, room, fx, fy, TMAT_CHEST)) {
+            sim_open_chest_at(ctx, player_idx, fx, fy);
+            return true;
+        }
+        if (sim_tile_has_prop(map, room, fx, fy, TMAT_MIRROR) ||
+            sim_tile_has_prop(map, room, fx, fy, TMAT_SHOP_TAILOR)) {
+            ctx->custom_player_idx = player_idx;
+            ctx->custom_field = 0U;
+            ctx->menu_cursor = CUSTOM_RET_PLAY;
+            ctx->app_mode = APP_MODE_CUSTOMIZE;
+            sim_emit_audio(ctx, AUD_CMD_UI_FEEDBACK, SFX_UI_CONFIRM, 0U, 0U, 0U);
+            return true;
+        }
+        if (sim_tile_has_prop(map, room, fx, fy, TMAT_SOUP_POT)) {
+            sim_try_drink_soup(ctx, player_idx);
+            return true;
+        }
+        if (sim_tile_has_prop(map, room, fx, fy, TMAT_FORGE) ||
+            sim_tile_has_prop(map, room, fx, fy, TMAT_SHOP_SMITH)) {
+            sim_try_upgrade_smith(ctx, player_idx);
+            return true;
+        }
+    }
+    return false;
+}
+
+static void sim_try_sword_hit_enemies(EngineContext *ctx, uint8_t player_idx, uint8_t combo_step) {
+    Actor *p = &ctx->players[player_idx];
+    const PlayerProfile *prof = &ctx->profiles[player_idx];
+    uint8_t base_dmg = (uint8_t)(1U + prof->sword_tier); /* 2, 3, 4, 5 */
+    uint8_t dmg = (combo_step == 3U) ? (uint8_t)(((uint32_t)base_dmg * 9U) / 5U) : base_dmg;
+    bool is_spin = (combo_step == 3U && prof->sword_tier >= 3U);
+    bool is_thrust = (combo_step == 3U && prof->sword_tier < 3U) ||
+                     (combo_step == 3U && prof->sword_tier == 4U && p->hp >= p->max_hp);
+    int16_t dx = k_dir_dx[p->facing_dir];
+    int16_t dy = k_dir_dy[p->facing_dir];
+    uint8_t i;
+    bool hit_any = false;
+
+    for (i = 0U; i < MAX_ENEMIES; i++) {
+        Actor *e = &ctx->enemies[i];
+        bool in_arc = false;
+        if ((e->actor_flags & AFLAG_ACTIVE) == 0U || e->room_id != p->room_id ||
+            e->elevation_z != p->elevation_z || e->hit_flash_ticks > 0U) {
+            continue;
+        }
+        if (is_spin) {
+            if (sim_abs_i16((int16_t)(e->tile_x - p->tile_x)) <= 1 &&
+                sim_abs_i16((int16_t)(e->tile_y - p->tile_y)) <= 1) {
+                in_arc = true;
+            }
+        }
+        if (!in_arc) {
+            if (e->tile_x == (int16_t)(p->tile_x + dx) &&
+                e->tile_y == (int16_t)(p->tile_y + dy)) {
+                in_arc = true;
+            }
+        }
+        if (!in_arc && is_thrust) {
+            if (e->tile_x == (int16_t)(p->tile_x + dx * 2) &&
+                e->tile_y == (int16_t)(p->tile_y + dy * 2)) {
+                in_arc = true;
+            }
+        }
+        if (!in_arc) {
+            continue;
+        }
+
+        /* Bone Guard frontal Hit 1 block */
+        if (e->kind == ACTOR_MOB && sim_ai_subtype(e) == MOB_BONE_GUARD &&
+            combo_step == 1U && (e->actor_flags & AFLAG_SHIELD) != 0U &&
+            e->facing_dir == sim_opposite_dir(p->facing_dir)) {
+            e->actor_flags = (uint8_t)(e->actor_flags & ~AFLAG_SHIELD);
+            e->hit_flash_ticks = HIT_FLASH_TICKS;
+            p->hitstop_ticks   = HITSTOP_TICKS_DEFAULT;
+            sim_burst_particles(ctx, e->room_id, 1U, e->tile_x, e->tile_y, 4U);
+            sim_emit_audio(ctx, AUD_CMD_PLAY_SFX, SFX_DIG_UNBREAKABLE,
+                           sim_pan_for_player(ctx, player_idx), 200U, 0U);
+            continue;
+        }
+
+        hit_any = true;
+        e->hit_flash_ticks = HIT_FLASH_TICKS;
+        e->hitstop_ticks   = HITSTOP_TICKS_DEFAULT;
+        p->hitstop_ticks   = HITSTOP_TICKS_DEFAULT;
+        ctx->av_sync.impact_flash = 255U;
+
+        /* Knockback away from player if walkable and unoccupied */
+        {
+            int16_t kx = (int16_t)(e->tile_x + dx);
+            int16_t ky = (int16_t)(e->tile_y + dy);
+            if (!sim_check_tile_collision(ctx, e->room_id, kx, ky, e->elevation_z) &&
+                !sim_tile_blocked_by_actor(ctx, e, e->room_id, kx, ky, e->elevation_z)) {
+                e->prev_tile_x   = e->tile_x;
+                e->prev_tile_y   = e->tile_y;
+                e->tile_x        = kx;
+                e->tile_y        = ky;
+                e->step_progress = STEP_MAX;
+                e->step_speed    = STEP_SPEED_DASH;
+            }
+        }
+
+        if (e->kind == ACTOR_STALKER && combo_step == 3U) {
+            sim_set_ai_state(e, AI_STUNNED);
+            e->state_timer = 45U;
+        }
+
+        if (e->hp > dmg) {
+            e->hp = (uint8_t)(e->hp - dmg);
+        } else {
+            uint8_t sub = sim_ai_subtype(e);
+            uint16_t gems = 10U;
+            if (e->kind == ACTOR_BOSS) {
+                char msg[96];
+                sim_add_gems(ctx, player_idx, 100U);
+                if (ctx->profiles[player_idx].gym_rank < 4U) {
+                    ctx->profiles[player_idx].gym_rank++;
+                }
+                p->hp = p->max_hp;
+                sim_emit_audio(ctx, AUD_CMD_TRIGGER_FANFARE, 3U, 0U, 0U, 0U);
+                sim_copy_str(msg, sizeof(msg), k_boss_names[sub % 5U]);
+                sim_append_str(msg, sizeof(msg), " defeated! +100 Gems.");
+                sim_open_dialogue(ctx, msg);
+            } else if (e->kind == ACTOR_STALKER) {
+                gems = 60U;
+                sim_spawn_loot(ctx, e->room_id, e->elevation_z, 1U, e->tile_x, e->tile_y, gems);
+            } else {
+                if (sub == MOB_SLIME)      { gems = 8U; }
+                else if (sub == MOB_SCARAB){ gems = 12U; }
+                else if (sub == MOB_BAT)   { gems = 9U; }
+                else                       { gems = 28U; }
+                sim_spawn_loot(ctx, e->room_id, e->elevation_z, 0U, e->tile_x, e->tile_y, gems);
+                if (sub == MOB_BONE_GUARD &&
+                    (sim_hash_u32(ctx->sim_tick_count + i) & 3U) == 0U) {
+                    sim_spawn_loot(ctx, e->room_id, e->elevation_z, 2U, e->tile_x, e->tile_y, 1U);
+                }
+            }
+            sim_burst_particles(ctx, e->room_id, 1U, e->tile_x, e->tile_y, 10U);
+            e->actor_flags = 0U;
+        }
+    }
+
+    if (hit_any) {
+        uint8_t nrad = (prof->active_soup == 2U) ? 3U : 5U;
+        sim_emit_audio(ctx, AUD_CMD_PLAY_SFX, SFX_HIT_IMPACT,
+                       sim_pan_for_player(ctx, player_idx), 230U, 0U);
+        sim_apply_noise(ctx, p->room_id, p->tile_x, p->tile_y, nrad);
+    }
+}
+
+static void sim_execute_dig(EngineContext *ctx, uint8_t player_idx) {
+    Actor *p = &ctx->players[player_idx];
+    const PlayerProfile *prof = &ctx->profiles[player_idx];
+    const RomMapTemplate *map = sim_room_map(ctx, p->room_id);
+    RoomInstance *room = &ctx->rooms[p->room_id];
+    int16_t tx = (int16_t)(p->tile_x + k_dir_dx[p->facing_dir]);
+    int16_t ty = (int16_t)(p->tile_y + k_dir_dy[p->facing_dir]);
+    uint16_t idx;
+    uint16_t tid;
+    const TileMaterialDef *def;
+    uint8_t slot = 0xFFU;
+    uint8_t i;
+    uint8_t nrad;
+
+    if (map == NULL || map->cells == NULL) {
+        return;
+    }
+    if (tx < 0 || ty < 0 || tx >= (int16_t)map->width || ty >= (int16_t)map->height) {
+        return;
+    }
+    if (sim_tile_has_prop(map, room, tx, ty, TMAT_CHEST)) {
+        sim_open_chest_at(ctx, player_idx, tx, ty);
+        return;
+    }
+    idx = (uint16_t)((uint16_t)ty * (uint16_t)map->width + (uint16_t)tx);
+    tid = map->cells[idx].base_tile_id;
+    if (tid >= TILE_MAT_COUNT) {
+        return;
+    }
+    def = &g_tile_defs[tid];
+    if ((def->prop_flags & TMAT_DIGGABLE) == 0U || room_is_dug(room, idx)) {
+        return;
+    }
+
+    if (def->hardness_hits == 255U || prof->pickaxe_tier < def->min_pick_tier) {
+        sim_burst_particles(ctx, p->room_id, 1U, tx, ty, 4U);
+        sim_emit_audio(ctx, AUD_CMD_PLAY_SFX, SFX_DIG_UNBREAKABLE,
+                       sim_pan_for_player(ctx, player_idx), 190U, 0U);
+        return;
+    }
+
+    for (i = 0U; i < MAX_DAMAGED_TILES; i++) {
+        if (room->damaged[i].hits_taken > 0U && room->damaged[i].tile_idx == idx) {
+            slot = i;
+            break;
+        }
+        if (room->damaged[i].hits_taken == 0U && slot == 0xFFU) {
+            slot = i;
+        }
+    }
+    if (slot == 0xFFU) {
+        slot = 0U;
+        room->damaged[slot].tile_idx   = idx;
+        room->damaged[slot].hits_taken = 0U;
+    } else if (room->damaged[slot].hits_taken == 0U) {
+        room->damaged[slot].tile_idx = idx;
+    }
+
+    room->damaged[slot].hits_taken = (uint8_t)(room->damaged[slot].hits_taken + 1U);
+    nrad = def->noise_radius;
+    if (prof->active_soup == 2U) {
+        nrad = (uint8_t)((nrad * 13U) / 20U); /* -35% Whisper-Herb Broth */
+    }
+    sim_apply_noise(ctx, p->room_id, tx, ty, nrad);
+
+    {
+        uint8_t sfx = SFX_DIG_EARTH;
+        uint8_t pkind = 2U;
+        if (tid == TILE_DUNG_SANDSTONE) { sfx = SFX_DIG_SANDSTONE; pkind = 3U; }
+        else if (tid == TILE_DUNG_BASALT) { sfx = SFX_DIG_BASALT; pkind = 4U; }
+        else if (tid == TILE_DUNG_OBSIDIAN) { sfx = SFX_DIG_BASALT; pkind = 5U; }
+        sim_burst_particles(ctx, p->room_id, pkind, tx, ty, 6U);
+        sim_emit_audio(ctx, AUD_CMD_PLAY_SFX, sfx,
+                       sim_pan_for_player(ctx, player_idx), 200U, 0U);
+    }
+
+    if (room->damaged[slot].hits_taken >= def->hardness_hits) {
+        uint16_t gems = sim_scale_gem_by_floor(def->gem_drop_base, 1U);
+        room_set_dug(room, idx);
+        room->damaged[slot].hits_taken = 0U;
+        room->damaged[slot].tile_idx   = 0U;
+        p->hitstop_ticks = HITSTOP_TICKS_DEFAULT;
+        ctx->av_sync.impact_flash = 180U;
+        ctx->save_dirty = 1U;
+        if (gems > 0U) {
+            sim_spawn_loot(ctx, p->room_id, p->elevation_z, 0U, tx, ty, gems);
+        }
+        sim_apply_noise(ctx, p->room_id, tx, ty, (uint8_t)(nrad + 2U));
+    }
+}
+
+static void sim_try_start_step(EngineContext *ctx, Actor *a, uint8_t dir, bool is_dash) {
+    const RomMapTemplate *map = sim_room_map(ctx, a->room_id);
+    RoomInstance *room = &ctx->rooms[a->room_id];
+    int16_t nx = (int16_t)(a->tile_x + k_dir_dx[dir]);
+    int16_t ny = (int16_t)(a->tile_y + k_dir_dy[dir]);
+    uint8_t next_z = a->elevation_z;
+    uint8_t speed = is_dash ? STEP_SPEED_DASH : STEP_SPEED_WALK;
+    uint16_t tid;
+
+    if (dir >= 4U || map == NULL) {
+        return;
+    }
+    a->facing_dir = dir;
+
+    if (sim_check_tile_collision(ctx, a->room_id, nx, ny, a->elevation_z)) {
+        return;
+    }
+    if (sim_tile_blocked_by_actor(ctx, a, a->room_id, nx, ny, a->elevation_z)) {
+        return;
+    }
+
+    /* Handle stairs elevation change cleanly on step launch (prevents oscillation) */
+    tid = sim_effective_tile_id(map, room, nx, ny);
+    if (tid < TILE_MAT_COUNT) {
+        const TileMaterialDef *def = &g_tile_defs[tid];
+        if ((def->prop_flags & TMAT_STAIRS_UP) != 0U && a->elevation_z < 3U) {
+            if (def->stair_dir == DIR_NONE || def->stair_dir == dir) {
+                next_z = (uint8_t)(a->elevation_z + 1U);
+                speed  = STEP_SPEED_STAIRS;
+            }
+        } else if ((def->prop_flags & TMAT_STAIRS_DOWN) != 0U && a->elevation_z > 0U) {
+            if (def->stair_dir == DIR_NONE || def->stair_dir == dir) {
+                next_z = (uint8_t)(a->elevation_z - 1U);
+                speed  = STEP_SPEED_STAIRS;
+            }
+        }
+    }
+
+    /* Immediate destination reservation */
+    a->prev_tile_x   = a->tile_x;
+    a->prev_tile_y   = a->tile_y;
+    a->tile_x        = nx;
+    a->tile_y        = ny;
+    a->elevation_z   = next_z;
+    a->step_progress = STEP_MAX;
+    a->step_speed    = speed;
+    a->state         = is_dash ? STATE_DASH : STATE_WALK;
+
+    if (a->kind == ACTOR_PLAYER) {
+        if (is_dash) {
+            uint8_t cd = DASH_COOLDOWN_TICKS;
+            if (ctx->profiles[a->owner_id].active_soup == 4U) {
+                cd = (uint8_t)(cd - 8U); /* Swift-Ginger Tea */
+            }
+            a->dash_cooldown = cd;
+            sim_burst_particles(ctx, a->room_id, 0U, a->prev_tile_x, a->prev_tile_y, 3U);
+            sim_apply_noise(ctx, a->room_id, nx, ny, 3U);
+        }
+        sim_emit_audio(ctx, AUD_CMD_PLAY_SFX, SFX_FOOTSTEP,
+                       sim_pan_for_player(ctx, a->owner_id), is_dash ? 180U : 90U, 0U);
+    }
+}
+
+static void sim_check_player_portal(EngineContext *ctx, uint8_t player_idx) {
+    Actor *p = &ctx->players[player_idx];
+    const RomMapTemplate *map = sim_room_map(ctx, p->room_id);
+    uint8_t i;
+    if (map == NULL || map->portals == NULL) {
+        return;
+    }
+    for (i = 0U; i < map->portal_count; i++) {
+        const MapPortal *pt = &map->portals[i];
+        if ((int16_t)pt->src_x == p->tile_x && (int16_t)pt->src_y == p->tile_y) {
+            sim_enter_room(ctx, player_idx, pt->dst_room_id,
+                           (int16_t)pt->dst_x, (int16_t)pt->dst_y,
+                           pt->dst_z, pt->dst_dir, pt->is_major_zone != 0U);
+            return;
+        }
+    }
+}
+
+static void sim_update_player(EngineContext *ctx, uint8_t idx) {
+    Actor *p = &ctx->players[idx];
+    PlayerInputState *in = &ctx->inputs[idx];
+    PlayerProfile *prof = &ctx->profiles[idx];
+    uint8_t held_dir;
+
+    if ((p->actor_flags & AFLAG_ACTIVE) == 0U) {
+        return;
+    }
+
+    if (p->invuln_ticks > 0U)    { p->invuln_ticks--; }
+    if (p->hit_flash_ticks > 0U) { p->hit_flash_ticks--; }
+    if (p->dash_cooldown > 0U)   { p->dash_cooldown--; }
+    if (p->noise_cooldown > 0U)  { p->noise_cooldown--; }
+
+    if (p->hitstop_ticks > 0U) {
+        p->hitstop_ticks--;
+        return;
+    }
+
+    p->anim_ticks++;
+
+    /* Downed state handling */
+    if (p->state == STATE_DOWNED) {
+        if (p->state_timer > 0U) {
+            p->state_timer--;
+            if (p->state_timer == 0U) {
+                sim_emit_audio(ctx, AUD_CMD_PLAY_SFX, SFX_FORFEIT_READY,
+                               sim_pan_for_player(ctx, idx), 220U, 0U);
+            }
+        } else if (input_is_held(in, BTN_B)) {
+            /* Forfeit: drop unbanked loot & wake safely in village */
+            if (prof->gems_unbanked > 0U) {
+                sim_spawn_loot(ctx, p->room_id, p->elevation_z, 3U,
+                               p->tile_x, p->tile_y, prof->gems_unbanked);
+                prof->gems_unbanked = 0U;
+            }
+            sim_release_companion_if_needed(ctx, idx);
+            p->hp = p->max_hp;
+            p->state = STATE_IDLE;
+            {
+                const RomMapTemplate *vmap = sim_room_map(ctx, ROOM_ID_VILLAGE);
+                sim_enter_room(ctx, idx, ROOM_ID_VILLAGE,
+                               (int16_t)(vmap != NULL ? vmap->spawn_x : 8U),
+                               (int16_t)(vmap != NULL ? vmap->spawn_y : 8U),
+                               0U, DIR_SOUTH, true);
+            }
+            sim_open_dialogue(ctx, "You awaken safely in the village.");
+        }
+        return;
+    }
+
+    /* Advance active step interpolation */
+    if (p->step_progress > 0U) {
+        held_dir = sim_held_dir_from_input(in);
+        if (held_dir < 4U && p->step_progress <= (uint8_t)(p->step_speed * INPUT_BUFFER_TICKS)) {
+            p->buffered_dir = held_dir; /* 4-frame input buffer */
+        }
+        if (p->step_progress <= p->step_speed) {
+            p->step_progress = 0U;
+            sim_check_player_portal(ctx, idx);
+            if (p->state == STATE_WALK || p->state == STATE_DASH || p->state == STATE_DODGE) {
+                p->state = STATE_IDLE;
+            }
+        } else {
+            p->step_progress = (uint8_t)(p->step_progress - p->step_speed);
+        }
+        if (p->step_progress > 0U) {
+            return;
+        }
+    }
+
+    /* Active action states: Combo, Dig, Dodge, Drink Soup */
+    if (p->state == STATE_COMBO_1 || p->state == STATE_COMBO_2 || p->state == STATE_COMBO_3) {
+        uint8_t step = sim_combo_step(p);
+        uint16_t dur = (step == 1U) ? COMBO_1_TICKS :
+                       ((step == 2U) ? COMBO_2_TICKS : COMBO_3_TICKS);
+        if (p->state_timer > 0U) {
+            p->state_timer--;
+        }
+        p->anim_phase = (uint8_t)(((uint32_t)(dur - p->state_timer) * 255U) / dur);
+
+        if (input_just_pressed(in, BTN_A) && step < 3U && p->anim_phase >= 110U) {
+            sim_set_combo(p, step, (uint8_t)(step + 1U));
+        }
+        if (p->anim_phase >= COMBO_ACTIVE_PHASE_START &&
+            p->anim_phase <= COMBO_ACTIVE_PHASE_END &&
+            (p->actor_flags & AFLAG_ACTION_FIRED) == 0U) {
+            p->actor_flags |= AFLAG_ACTION_FIRED;
+            sim_try_sword_hit_enemies(ctx, idx, step);
+        }
+        if (p->state_timer == 0U) {
+            uint8_t queued = sim_combo_queued(p);
+            p->actor_flags = (uint8_t)(p->actor_flags & ~AFLAG_ACTION_FIRED);
+            if (queued >= 2U && queued <= 3U) {
+                uint16_t ndur = (queued == 2U) ? COMBO_2_TICKS : COMBO_3_TICKS;
+                p->state       = (uint8_t)(STATE_COMBO_1 + (queued - 1U));
+                p->state_timer = ndur;
+                p->anim_phase  = 0U;
+                sim_set_combo(p, queued, 0U);
+                sim_emit_audio(ctx, AUD_CMD_PLAY_SFX,
+                               (queued == 2U) ? SFX_SWORD_2 : SFX_SWORD_3,
+                               sim_pan_for_player(ctx, idx), 210U, 0U);
+            } else {
+                p->state = STATE_IDLE;
+                sim_set_combo(p, 0U, 0U);
+            }
+        }
+        return;
+    }
+
+    if (p->state == STATE_DIG) {
+        uint16_t dur = DIG_TICKS;
+        if (prof->pickaxe_tier > 1U) {
+            uint16_t red = (uint16_t)((prof->pickaxe_tier - 1U) * 2U);
+            dur = (dur > red + 8U) ? (uint16_t)(dur - red) : 8U;
+        }
+        if (prof->active_soup == 1U && dur > 8U) {
+            dur = (uint16_t)((dur * 3U) / 4U); /* +25% Spiced Root Soup */
+        }
+        if (p->state_timer > 0U) {
+            p->state_timer--;
+        }
+        p->anim_phase = (uint8_t)(((uint32_t)(dur - p->state_timer) * 255U) / dur);
+        if (p->anim_phase >= 96U && (p->actor_flags & AFLAG_ACTION_FIRED) == 0U) {
+            p->actor_flags |= AFLAG_ACTION_FIRED;
+            sim_execute_dig(ctx, idx);
+        }
+        if (p->state_timer == 0U) {
+            p->actor_flags = (uint8_t)(p->actor_flags & ~AFLAG_ACTION_FIRED);
+            p->state = STATE_IDLE;
+        }
+        return;
+    }
+
+    if (p->state == STATE_DRINK_SOUP) {
+        if (p->state_timer > 0U) {
+            p->state_timer--;
+        }
+        if (p->state_timer == 0U) {
+            p->state = STATE_IDLE;
+        }
+        return;
+    }
+
+    /* Check revive adjacent downed teammate when holding A */
+    if (input_is_held(in, BTN_A)) {
+        uint8_t t;
+        for (t = 0U; t < ctx->local_players; t++) {
+            Actor *ally = &ctx->players[t];
+            if (t == idx || (ally->actor_flags & AFLAG_ACTIVE) == 0U ||
+                ally->room_id != p->room_id || ally->state != STATE_DOWNED) {
+                continue;
+            }
+            if (sim_manhattan(p->tile_x, p->tile_y, ally->tile_x, ally->tile_y) <= 1U) {
+                p->state = STATE_REVIVING;
+                ally->revive_progress++;
+                if (ally->revive_progress >= REVIVE_CHANNEL_TICKS) {
+                    ally->state           = STATE_IDLE;
+                    ally->hp              = 6U; /* 3 Hearts */
+                    ally->invuln_ticks    = POST_HIT_IFRAMES_TICKS;
+                    ally->revive_progress = 0U;
+                    p->state              = STATE_IDLE;
+                    sim_emit_audio(ctx, AUD_CMD_PLAY_SFX, SFX_REVIVE_COMPLETE,
+                                   sim_pan_for_player(ctx, t), 240U, 0U);
+                    sim_burst_particles(ctx, ally->room_id, 6U, ally->tile_x, ally->tile_y, 8U);
+                }
+                return;
+            }
+        }
+    }
+    if (p->state == STATE_REVIVING) {
+        p->state = STATE_IDLE;
+    }
+
+    /* A button: Interact OR Sword Combo 1 */
+    if (input_just_pressed(in, BTN_A)) {
+        if (!sim_try_interact_tile_or_npc(ctx, idx)) {
+            p->state       = STATE_COMBO_1;
+            p->state_timer = COMBO_1_TICKS;
+            p->anim_phase  = 0U;
+            p->actor_flags = (uint8_t)(p->actor_flags & ~AFLAG_ACTION_FIRED);
+            sim_set_combo(p, 1U, 0U);
+            sim_emit_audio(ctx, AUD_CMD_PLAY_SFX, SFX_SWORD_1,
+                           sim_pan_for_player(ctx, idx), 210U, 0U);
+        }
+        return;
+    }
+
+    /* B button: Gym Dodge Roll OR Pickaxe Dig */
+    if (input_just_pressed(in, BTN_B)) {
+        if (p->room_id == ROOM_ID_GYM) {
+            if (p->dash_cooldown == 0U) {
+                uint8_t rdir = sim_held_dir_from_input(in);
+                if (rdir >= 4U) {
+                    rdir = p->facing_dir;
+                }
+                sim_try_start_step(ctx, p, rdir, true);
+                p->state         = STATE_DODGE;
+                p->invuln_ticks  = DODGE_IFRAMES_TICKS;
+                p->dash_cooldown = DODGE_COOLDOWN_TICKS;
+            }
+        } else {
+            uint16_t dur = DIG_TICKS;
+            if (prof->pickaxe_tier > 1U) {
+                uint16_t red = (uint16_t)((prof->pickaxe_tier - 1U) * 2U);
+                dur = (dur > red + 8U) ? (uint16_t)(dur - red) : 8U;
+            }
+            if (prof->active_soup == 1U && dur > 8U) {
+                dur = (uint16_t)((dur * 3U) / 4U);
+            }
+            p->state       = STATE_DIG;
+            p->state_timer = dur;
+            p->anim_phase  = 0U;
+            p->actor_flags = (uint8_t)(p->actor_flags & ~AFLAG_ACTION_FIRED);
+        }
+        return;
+    }
+
+    /* Double-tap dungeon dash */
+    if (in->triggered_dash_dir < 4U && p->dash_cooldown == 0U && p->room_id != ROOM_ID_GYM) {
+        uint8_t ddir = in->triggered_dash_dir;
+        in->triggered_dash_dir = DIR_NONE;
+        p->buffered_dir = DIR_NONE;
+        sim_try_start_step(ctx, p, ddir, true);
+        return;
+    }
+
+    /* Consume 4-frame buffered dir immediately on arrival */
+    if (p->buffered_dir < 4U) {
+        uint8_t bdir = p->buffered_dir;
+        p->buffered_dir = DIR_NONE;
+        sim_try_start_step(ctx, p, bdir, false);
+        return;
+    }
+
+    /* Standard directional movement with tap-to-turn (< 3 ticks) */
+    held_dir = sim_held_dir_from_input(in);
+    if (held_dir < 4U) {
+        if (held_dir != p->facing_dir) {
+            p->facing_dir     = held_dir;
+            p->tap_turn_ticks = 1U;
+            return;
+        }
+        if (p->tap_turn_ticks > 0U && p->tap_turn_ticks < TAP_TO_TURN_TICKS) {
+            p->tap_turn_ticks++;
+            return;
+        }
+        p->tap_turn_ticks = 0U;
+        sim_try_start_step(ctx, p, held_dir, false);
+    } else {
+        p->tap_turn_ticks = 0U;
+    }
+}
+
+static void sim_update_enemies(EngineContext *ctx) {
+    uint8_t i;
+    uint8_t target_tension = 0U;
+
+    /* Scratch arena holds sequential BFS flow-field buffer (12 KB <= 16 KB) */
+    size_t base_scratch = ctx->scratch_arena.offset;
+    uint8_t  *dist_map  = (uint8_t *)arena_alloc(&ctx->scratch_arena, MAX_MAP_CELLS, 4U);
+    uint16_t *bfs_queue = (uint16_t *)arena_alloc(&ctx->scratch_arena,
+                                                  (size_t)MAX_MAP_CELLS * sizeof(uint16_t), 4U);
+
+    for (i = 0U; i < MAX_ENEMIES; i++) {
+        Actor *e = &ctx->enemies[i];
+        const RomMapTemplate *map;
+        RoomInstance *room;
+
+        if ((e->actor_flags & AFLAG_ACTIVE) == 0U) {
+            continue;
+        }
+        if (e->hit_flash_ticks > 0U) { e->hit_flash_ticks--; }
+        if (e->hitstop_ticks > 0U) {
+            e->hitstop_ticks--;
+            continue;
+        }
+        e->anim_ticks++;
+
+        map  = sim_room_map(ctx, e->room_id);
+        room = &ctx->rooms[e->room_id];
+        if (map == NULL) {
+            continue;
+        }
+
+        if (e->step_progress > 0U) {
+            if (e->step_progress <= e->step_speed) {
+                e->step_progress = 0U;
+            } else {
+                e->step_progress = (uint8_t)(e->step_progress - e->step_speed);
+            }
+        }
+
+        /* Skip AI and BFS work for rooms with zero active players */
+        {
+            uint8_t p_idx;
+            bool room_occupied = false;
+            for (p_idx = 0U; p_idx < ctx->local_players; p_idx++) {
+                const Actor *pl = &ctx->players[p_idx];
+                if ((pl->actor_flags & AFLAG_ACTIVE) != 0U && pl->room_id == e->room_id) {
+                    room_occupied = true;
+                    break;
+                }
+            }
+            if (!room_occupied) {
+                continue;
+            }
+        }
+
+        /* Damage any living player on same tile/elevation */
+        {
+            uint8_t p_idx;
+            for (p_idx = 0U; p_idx < ctx->local_players; p_idx++) {
+                Actor *pl = &ctx->players[p_idx];
+                if ((pl->actor_flags & AFLAG_ACTIVE) == 0U || pl->state == STATE_DOWNED ||
+                    pl->room_id != e->room_id || pl->elevation_z != e->elevation_z) {
+                    continue;
+                }
+                if (pl->tile_x == e->tile_x && pl->tile_y == e->tile_y) {
+                    uint8_t dmg = 2U;
+                    bool is_stalker = (e->kind == ACTOR_STALKER);
+                    if (is_stalker) {
+                        dmg = 8U; /* 4 Hearts flat Stalker terror */
+                    } else if (e->kind == ACTOR_BOSS) {
+                        dmg = 4U;
+                    } else if (sim_ai_subtype(e) == MOB_BONE_GUARD) {
+                        dmg = 4U;
+                    }
+                    sim_damage_player(ctx, p_idx, dmg, e->prev_tile_x, e->prev_tile_y, is_stalker);
+                }
+            }
+        }
+
+        if (e->step_progress > 0U) {
+            continue;
+        }
+
+        /* STALKER AI (Hunter / Trapper / Lurker) */
+        if (e->kind == ACTOR_STALKER) {
+            uint8_t sub = sim_ai_subtype(e);
+            uint8_t st  = sim_ai_state(e);
+            uint8_t best_p = 0xFFU;
+            uint16_t best_d = 0xFFFFU;
+            uint8_t p_idx;
+            bool sees_player = false;
+            uint8_t los_range = (sub == STALKER_LURKER) ? 5U : 7U;
+
+            if (st == AI_STUNNED) {
+                if (e->state_timer > 0U) {
+                    e->state_timer--;
+                } else {
+                    sim_set_ai_state(e, AI_PATROL);
+                }
+                continue;
+            }
+
+            /* Find closest living player in LOS */
+            for (p_idx = 0U; p_idx < ctx->local_players; p_idx++) {
+                Actor *pl = &ctx->players[p_idx];
+                uint16_t d;
+                if ((pl->actor_flags & AFLAG_ACTIVE) == 0U || pl->state == STATE_DOWNED ||
+                    pl->room_id != e->room_id || pl->elevation_z != e->elevation_z) {
+                    continue;
+                }
+                d = sim_manhattan(e->tile_x, e->tile_y, pl->tile_x, pl->tile_y);
+                if (d < best_d) {
+                    best_d = d;
+                    best_p = p_idx;
+                }
+                if (d <= (uint16_t)los_range &&
+                    room_check_los(map, room, g_tile_defs, e->tile_x, e->tile_y,
+                                   pl->tile_x, pl->tile_y, e->elevation_z, los_range)) {
+                    sees_player = true;
+                    best_p = p_idx;
+                    best_d = d;
+                }
+            }
+
+            /* Tension telemetry for continuous audio layering */
+            if (best_p != 0xFFU) {
+                uint8_t t = 0U;
+                if (st == AI_HUNT || sees_player) {
+                    t = (best_d <= 4U) ? 255U : (uint8_t)(220U - (best_d > 12U ? 40U : best_d * 3U));
+                } else if (st == AI_INVESTIGATE) {
+                    t = (best_d <= 6U) ? 145U : 95U;
+                } else if (best_d <= 10U) {
+                    t = (uint8_t)(80U - best_d * 6U);
+                }
+                if (t > target_tension) {
+                    target_tension = t;
+                }
+            }
+
+            if (sees_player && best_p != 0xFFU) {
+                Actor *pl = &ctx->players[best_p];
+                if (st != AI_HUNT) {
+                    sim_emit_audio(ctx, AUD_CMD_PLAY_SFX, SFX_STALKER_ALERT,
+                                   sim_pan_for_player(ctx, best_p), 230U, 0U);
+                }
+                sim_set_ai_state(e, AI_HUNT);
+                e->owner_id    = best_p;
+                e->state_timer = 360U; /* 6.0 s LOS memory */
+                if (sub == STALKER_TRAPPER) {
+                    /* Mandatory 4-tile ahead flanking offset */
+                    int16_t gx = (int16_t)(pl->tile_x + k_dir_dx[pl->facing_dir] * 4);
+                    int16_t gy = (int16_t)(pl->tile_y + k_dir_dy[pl->facing_dir] * 4);
+                    sim_find_nearest_walkable(ctx, e->room_id, gx, gy, e->elevation_z,
+                                              &e->target_x, &e->target_y);
+                } else {
+                    e->target_x = pl->tile_x;
+                    e->target_y = pl->tile_y;
+                }
+                st = AI_HUNT;
+            } else if (st == AI_HUNT) {
+                if (e->state_timer > 0U) {
+                    e->state_timer--;
+                } else {
+                    sim_set_ai_state(e, AI_INVESTIGATE);
+                    e->state_timer = 90U;
+                    st = AI_INVESTIGATE;
+                }
+            }
+
+            /* Respond to active noise pulse */
+            if (st != AI_HUNT && ctx->noise_timer > 0U && ctx->noise_room_id == e->room_id) {
+                uint16_t nd = sim_manhattan(e->tile_x, e->tile_y, ctx->noise_x, ctx->noise_y);
+                if (nd <= (uint16_t)(ctx->noise_radius + (sub == STALKER_HUNTER ? 3U : 0U))) {
+                    sim_set_ai_state(e, AI_INVESTIGATE);
+                    e->target_x    = ctx->noise_x;
+                    e->target_y    = ctx->noise_y;
+                    e->state_timer = 90U;
+                    st = AI_INVESTIGATE;
+                }
+            }
+
+            /* Pick speed & next step via sequential BFS flow-field */
+            {
+                uint8_t speed = STEP_SPEED_PATROL;
+                uint8_t dir = DIR_NONE;
+                if (st == AI_HUNT)        { speed = STEP_SPEED_HUNT; }
+                else if (st == AI_INVESTIGATE) { speed = STEP_SPEED_INVESTIGATE; }
+
+                if (st == AI_INVESTIGATE && e->tile_x == e->target_x && e->tile_y == e->target_y) {
+                    e->facing_dir = (uint8_t)((e->facing_dir + 1U) & 3U);
+                    if (e->state_timer > 0U) {
+                        e->state_timer--;
+                    } else {
+                        sim_set_ai_state(e, AI_PATROL);
+                    }
+                    continue;
+                }
+
+                if (st == AI_PATROL && (e->tile_x == e->target_x && e->tile_y == e->target_y)) {
+                    uint32_t h = sim_hash_u32(ctx->sim_tick_count + (uint32_t)i * 97U);
+                    int16_t rx = (int16_t)((uint32_t)e->tile_x + (h % 9U) - 4U);
+                    int16_t ry = (int16_t)((uint32_t)e->tile_y + ((h >> 4) % 9U) - 4U);
+                    sim_find_nearest_walkable(ctx, e->room_id, rx, ry, e->elevation_z,
+                                              &e->target_x, &e->target_y);
+                }
+
+                if (dist_map != NULL && bfs_queue != NULL &&
+                    room_rebuild_flow_field(map, room, g_tile_defs,
+                                            e->target_x, e->target_y, e->elevation_z,
+                                            dist_map, bfs_queue, (uint16_t)MAX_MAP_CELLS)) {
+                    dir = room_flow_next_dir(map, room, dist_map, e->tile_x, e->tile_y);
+                }
+                if (dir >= 4U) {
+                    dir = sim_dir_toward(e->tile_x, e->tile_y, e->target_x, e->target_y);
+                }
+                sim_try_start_step(ctx, e, dir, false);
+                e->step_speed = speed;
+            }
+            continue;
+        }
+
+        /* GYM BOSS AI */
+        if (e->kind == ACTOR_BOSS) {
+            uint8_t best_p = 0xFFU;
+            uint16_t best_d = 0xFFFFU;
+            uint8_t p_idx;
+            for (p_idx = 0U; p_idx < ctx->local_players; p_idx++) {
+                Actor *pl = &ctx->players[p_idx];
+                if ((pl->actor_flags & AFLAG_ACTIVE) != 0U && pl->room_id == e->room_id) {
+                    uint16_t d = sim_manhattan(e->tile_x, e->tile_y, pl->tile_x, pl->tile_y);
+                    if (d < best_d) {
+                        best_d = d;
+                        best_p = p_idx;
+                    }
+                }
+            }
+            if (best_p != 0xFFU) {
+                Actor *pl = &ctx->players[best_p];
+                uint8_t dir = sim_dir_toward(e->tile_x, e->tile_y, pl->tile_x, pl->tile_y);
+                bool lunge = (e->state_timer == 0U && best_d <= 4U);
+                if (e->state_timer > 0U) {
+                    e->state_timer--;
+                } else {
+                    e->state_timer = 120U;
+                }
+                sim_try_start_step(ctx, e, dir, lunge);
+                if (!lunge) {
+                    e->step_speed = (e->hp * 2U <= e->max_hp) ? STEP_SPEED_INVESTIGATE : STEP_SPEED_PATROL;
+                }
+            }
+            continue;
+        }
+
+        /* MINOR DUNGEON MOBS */
+        {
+            uint8_t sub = sim_ai_subtype(e);
+            uint8_t speed = 12U;
+            uint8_t best_p = 0xFFU;
+            uint16_t best_d = 0xFFFFU;
+            uint8_t p_idx;
+            uint8_t dir = (uint8_t)(sim_hash_u32(ctx->sim_tick_count + i * 23U) & 3U);
+
+            if (sub == MOB_SLIME)      { speed = 12U; } /* 20t */
+            else if (sub == MOB_SCARAB){ speed = 17U; } /* 14t */
+            else if (sub == MOB_BAT)   { speed = 20U; } /* 12t */
+            else                       { speed = 15U; } /* 16t Bone Guard */
+
+            for (p_idx = 0U; p_idx < ctx->local_players; p_idx++) {
+                Actor *pl = &ctx->players[p_idx];
+                if ((pl->actor_flags & AFLAG_ACTIVE) != 0U && pl->state != STATE_DOWNED &&
+                    pl->room_id == e->room_id && pl->elevation_z == e->elevation_z) {
+                    uint16_t d = sim_manhattan(e->tile_x, e->tile_y, pl->tile_x, pl->tile_y);
+                    if (d < best_d) {
+                        best_d = d;
+                        best_p = p_idx;
+                    }
+                }
+            }
+            if (best_p != 0xFFU && best_d <= (uint16_t)((sub == MOB_BAT) ? 3U : 5U)) {
+                dir = sim_dir_toward(e->tile_x, e->tile_y,
+                                     ctx->players[best_p].tile_x,
+                                     ctx->players[best_p].tile_y);
+            }
+            if (sub == MOB_BAT) {
+                /* Bats swoop over z=0 floor gaps, stopped only by tall walls / bounds */
+                int16_t nx = (int16_t)(e->tile_x + k_dir_dx[dir]);
+                int16_t ny = (int16_t)(e->tile_y + k_dir_dy[dir]);
+                if (nx >= 0 && ny >= 0 && nx < (int16_t)map->width && ny < (int16_t)map->height &&
+                    !sim_tile_has_prop(map, room, nx, ny, TMAT_WALL_TALL)) {
+                    e->prev_tile_x   = e->tile_x;
+                    e->prev_tile_y   = e->tile_y;
+                    e->tile_x        = nx;
+                    e->tile_y        = ny;
+                    e->facing_dir    = dir;
+                    e->step_progress = STEP_MAX;
+                    e->step_speed    = speed;
+                }
+            } else {
+                sim_try_start_step(ctx, e, dir, false);
+                if (e->step_progress > 0U) {
+                    e->step_speed = speed;
+                }
+            }
+        }
+    }
+
+    ctx->scratch_arena.offset = base_scratch;
+
+    /* Smooth slew of stalker tension audio parameter */
+    if (ctx->stalker_tension < target_tension) {
+        uint8_t diff = (uint8_t)(target_tension - ctx->stalker_tension);
+        ctx->stalker_tension = (uint8_t)(ctx->stalker_tension + (diff > 4U ? 4U : diff));
+    } else if (ctx->stalker_tension > target_tension) {
+        uint8_t diff = (uint8_t)(ctx->stalker_tension - target_tension);
+        ctx->stalker_tension = (uint8_t)(ctx->stalker_tension - (diff > 3U ? 3U : diff));
+    }
+    if ((ctx->sim_tick_count & 3U) == 0U) {
+        sim_emit_audio(ctx, AUD_CMD_SET_TENSION, ctx->stalker_tension, 0U, 0U, 0U);
+    }
+}
+
+static void sim_update_npcs(EngineContext *ctx) {
+    uint8_t i;
+    bool refresh_sched = ((ctx->sim_tick_count % 30U) == 0U);
+
+    for (i = 0U; i < MAX_TOTAL_NPCS; i++) {
+        Actor *n = &ctx->npcs[i];
+        NpcRuntime *rt = &ctx->npcs_rt[i];
+        const NpcDef *def = npc_get_def(i);
+
+        if (rt->yield_timer > 0U) { rt->yield_timer--; }
+        if (rt->alert_timer > 0U) { rt->alert_timer--; }
+
+        if ((n->actor_flags & AFLAG_ACTIVE) == 0U) {
+            continue;
+        }
+        n->anim_ticks++;
+        if (n->step_progress > 0U) {
+            if (n->step_progress <= n->step_speed) {
+                n->step_progress = 0U;
+            } else {
+                n->step_progress = (uint8_t)(n->step_progress - n->step_speed);
+            }
+            continue;
+        }
+
+        if (rt->assigned_owner != 0xFFU && rt->assigned_owner < ctx->local_players) {
+            Actor *owner = &ctx->players[rt->assigned_owner];
+            uint8_t e_idx;
+            uint16_t dist;
+
+            /* Follow owner across rooms */
+            if (n->room_id != owner->room_id) {
+                n->room_id     = owner->room_id;
+                n->elevation_z = owner->elevation_z;
+                n->tile_x      = owner->tile_x;
+                n->tile_y      = owner->tile_y;
+                n->prev_tile_x = n->tile_x;
+                n->prev_tile_y = n->tile_y;
+                continue;
+            }
+
+            /* Priority 1: Emergency Revive within 10 tiles */
+            if (owner->state == STATE_DOWNED &&
+                sim_manhattan(n->tile_x, n->tile_y, owner->tile_x, owner->tile_y) <= 10U) {
+                if (sim_manhattan(n->tile_x, n->tile_y, owner->tile_x, owner->tile_y) <= 1U) {
+                    owner->revive_progress = (uint8_t)(owner->revive_progress + 2U);
+                    if (owner->revive_progress >= REVIVE_CHANNEL_TICKS) {
+                        owner->state = STATE_IDLE;
+                        owner->hp    = 6U;
+                        owner->invuln_ticks = POST_HIT_IFRAMES_TICKS;
+                        owner->revive_progress = 0U;
+                        sim_emit_audio(ctx, AUD_CMD_PLAY_SFX, SFX_REVIVE_COMPLETE, 128U, 220U, 0U);
+                    }
+                } else {
+                    uint8_t dir = sim_dir_toward(n->tile_x, n->tile_y, owner->tile_x, owner->tile_y);
+                    sim_try_start_step(ctx, n, dir, false);
+                }
+                continue;
+            }
+
+            /* Priority 2: Tovin drops stun caltrop if Stalker HUNT within 5 tiles */
+            if (def != NULL && sim_str_contains_ci(def->name, "Tovin") && rt->alert_timer == 0U) {
+                for (e_idx = 0U; e_idx < MAX_ENEMIES; e_idx++) {
+                    Actor *en = &ctx->enemies[e_idx];
+                    if ((en->actor_flags & AFLAG_ACTIVE) != 0U && en->kind == ACTOR_STALKER &&
+                        en->room_id == n->room_id && sim_ai_state(en) == AI_HUNT &&
+                        sim_manhattan(n->tile_x, n->tile_y, en->tile_x, en->tile_y) <= 5U) {
+                        sim_spawn_trap(ctx, n->room_id, n->elevation_z, n->tile_x, n->tile_y, 240U);
+                        rt->alert_timer = 180U;
+                        break;
+                    }
+                }
+            }
+
+            /* Priority 3: Follow 2 tiles behind owner */
+            dist = sim_manhattan(n->tile_x, n->tile_y, owner->tile_x, owner->tile_y);
+            if (dist > 2U) {
+                uint8_t dir = sim_dir_toward(n->tile_x, n->tile_y, owner->tile_x, owner->tile_y);
+                sim_try_start_step(ctx, n, dir, false);
+            }
+            continue;
+        }
+
+        if (refresh_sched) {
+            sim_sync_npc_to_schedule(ctx, i, false);
+        }
+        if (n->tile_x != n->target_x || n->tile_y != n->target_y) {
+            uint8_t dir = sim_dir_toward(n->tile_x, n->tile_y, n->target_x, n->target_y);
+            sim_try_start_step(ctx, n, dir, false);
+            n->step_speed = STEP_SPEED_PATROL;
+        }
+    }
+}
+
+static void sim_update_world_entities(EngineContext *ctx) {
+    uint8_t i;
+    uint8_t p_idx;
+
+    /* Traps check against Stalkers */
+    for (i = 0U; i < MAX_TRAPS; i++) {
+        TrapEntry *tr = &ctx->traps[i];
+        if (tr->active == 0U) {
+            continue;
+        }
+        if (tr->ttl_ticks == 0U) {
+            tr->active = 0U;
+            continue;
+        }
+        tr->ttl_ticks--;
+        for (p_idx = 0U; p_idx < MAX_ENEMIES; p_idx++) {
+            Actor *e = &ctx->enemies[p_idx];
+            if ((e->actor_flags & AFLAG_ACTIVE) != 0U && e->kind == ACTOR_STALKER &&
+                e->room_id == tr->room_id && e->tile_x == tr->tile_x && e->tile_y == tr->tile_y) {
+                sim_set_ai_state(e, AI_STUNNED);
+                e->state_timer = 180U; /* 3-second stun */
+                tr->active = 0U;
+                sim_burst_particles(ctx, e->room_id, 1U, e->tile_x, e->tile_y, 6U);
+                break;
+            }
+        }
+    }
+
+    /* Loot pickup */
+    for (i = 0U; i < MAX_LOOT_PILES; i++) {
+        LootPile *lp = &ctx->loot[i];
+        if (lp->active == 0U) {
+            continue;
+        }
+        lp->bob_timer++;
+        for (p_idx = 0U; p_idx < ctx->local_players; p_idx++) {
+            Actor *pl = &ctx->players[p_idx];
+            if ((pl->actor_flags & AFLAG_ACTIVE) == 0U || pl->state == STATE_DOWNED ||
+                pl->room_id != lp->room_id) {
+                continue;
+            }
+            if (pl->tile_x == lp->tile_x && pl->tile_y == lp->tile_y) {
+                if (lp->kind == 2U) {
+                    ctx->profiles[p_idx].heart_shards++;
+                    if (ctx->profiles[p_idx].heart_shards >= 4U &&
+                        ctx->profiles[p_idx].max_hp < 24U) {
+                        ctx->profiles[p_idx].heart_shards = 0U;
+                        ctx->profiles[p_idx].max_hp = (uint8_t)(ctx->profiles[p_idx].max_hp + 2U);
+                        pl->max_hp = ctx->profiles[p_idx].max_hp;
+                        pl->hp = pl->max_hp;
+                    }
+                } else {
+                    sim_add_gems(ctx, p_idx, lp->value);
+                }
+                sim_emit_audio(ctx, AUD_CMD_PLAY_SFX, SFX_GEM_PICKUP,
+                               sim_pan_for_player(ctx, p_idx), 180U, 0U);
+                lp->active = 0U;
+                break;
+            }
+        }
+    }
+
+    /* Particles */
+    for (i = 0U; i < MAX_PARTICLES; i++) {
+        ParticleEntry *pt = &ctx->particles[i];
+        if (pt->active == 0U) {
+            continue;
+        }
+        if (pt->ttl == 0U) {
+            pt->active = 0U;
+            continue;
+        }
+        pt->ttl--;
+        pt->wx += (int32_t)pt->vx;
+        pt->wy += (int32_t)pt->vy;
+        pt->vy = (int16_t)(pt->vy + 3);
+    }
+}
+
+static void sim_update_day_clock(EngineContext *ctx) {
+    /* Exact 10-min Day/Night clock (zero floats):
+     * Morning+Afternoon 06:00-17:59: +2 min / 75 ticks (27,000t = 7.5 min)
+     * Dusk              18:00-21:59: +2 min / 45 ticks ( 5,400t = 1.5 min)
+     * Night             22:00-00:00: +1 min / 30 ticks ( 3,600t = 1.0 min) */
+    ctx->clock_sub_ticks++;
+    if (ctx->world_minute < DUSK_START_MINUTE) {
+        if (ctx->clock_sub_ticks >= 75U) {
+            ctx->clock_sub_ticks = 0U;
+            ctx->world_minute = (uint16_t)(ctx->world_minute + 2U);
+        }
+    } else if (ctx->world_minute < NIGHT_START_MINUTE) {
+        if (ctx->clock_sub_ticks >= 45U) {
+            ctx->clock_sub_ticks = 0U;
+            ctx->world_minute = (uint16_t)(ctx->world_minute + 2U);
+        }
+    } else {
+        if (ctx->clock_sub_ticks >= 30U) {
+            ctx->clock_sub_ticks = 0U;
+            ctx->world_minute = (uint16_t)(ctx->world_minute + 1U);
+        }
+    }
+
+    if (ctx->world_minute >= DUSK_START_MINUTE && (ctx->bell_rung_mask & 1U) == 0U) {
+        ctx->bell_rung_mask |= 1U;
+        sim_emit_audio(ctx, AUD_CMD_SET_TIME_PHASE, 1U, 0U, 0U, 0U);
+        sim_emit_audio(ctx, AUD_CMD_PLAY_SFX, SFX_BELL_TOLL, 128U, 200U, 0U);
+    }
+    if (ctx->world_minute >= NIGHT_START_MINUTE && (ctx->bell_rung_mask & 2U) == 0U) {
+        ctx->bell_rung_mask |= 2U;
+        sim_emit_audio(ctx, AUD_CMD_SET_TIME_PHASE, 2U, 0U, 0U, 0U);
+        sim_emit_audio(ctx, AUD_CMD_PLAY_SFX, SFX_BELL_TOLL, 128U, 220U, 0U);
+    }
+    if (ctx->world_minute >= DAY_END_MINUTE) {
+        sim_trigger_midnight_rollover(ctx);
+    }
+}
+
+static void sim_scan_ambience(EngineContext *ctx) {
+    const Actor *p = &ctx->players[0];
+    const RomMapTemplate *map = sim_room_map(ctx, p->room_id);
+    const RoomInstance *room = &ctx->rooms[p->room_id];
+    uint16_t min_water = 11U, min_forge = 11U, min_hearth = 11U;
+    uint8_t water_pan = 128U, forge_pan = 128U, hearth_pan = 128U;
+    int16_t dy, dx;
+    uint8_t vol;
+
+    if (map == NULL) {
+        return;
+    }
+
+    if (map->is_dungeon != 0U) {
+        sim_emit_audio(ctx, AUD_CMD_UPDATE_AMBIENCE, AMB_CAVERN, 175U, 128U, 0U);
+        sim_emit_audio(ctx, AUD_CMD_UPDATE_AMBIENCE, AMB_BREEZE, 0U, 128U, 0U);
+        sim_emit_audio(ctx, AUD_CMD_UPDATE_AMBIENCE, AMB_CRICKET, 0U, 128U, 0U);
+        sim_emit_audio(ctx, AUD_CMD_UPDATE_AMBIENCE, AMB_RIVER, 0U, 128U, 0U);
+        sim_emit_audio(ctx, AUD_CMD_UPDATE_AMBIENCE, AMB_FORGE, 0U, 128U, 0U);
+        return;
+    }
+
+    for (dy = -10; dy <= 10; dy++) {
+        int16_t ty = (int16_t)(p->tile_y + dy);
+        for (dx = -10; dx <= 10; dx++) {
+            int16_t tx = (int16_t)(p->tile_x + dx);
+            uint16_t d = sim_manhattan(p->tile_x, p->tile_y, tx, ty);
+            uint8_t pan;
+            if (d > 10U) {
+                continue;
+            }
+            pan = (uint8_t)(128 + dx * 10);
+            if (sim_tile_has_prop(map, room, tx, ty, TMAT_WATER) && d < min_water) {
+                min_water = d;
+                water_pan = pan;
+            }
+            if (sim_tile_has_prop(map, room, tx, ty, TMAT_FORGE) && d < min_forge) {
+                min_forge = d;
+                forge_pan = pan;
+            }
+            if ((sim_tile_has_prop(map, room, tx, ty, TMAT_SOUP_POT) ||
+                 sim_tile_has_prop(map, room, tx, ty, TMAT_TORCH)) && d < min_hearth) {
+                min_hearth = d;
+                hearth_pan = pan;
+            }
+        }
+    }
+
+    vol = (min_water <= 10U) ? (uint8_t)((11U - min_water) * 20U) : 0U;
+    sim_emit_audio(ctx, AUD_CMD_UPDATE_AMBIENCE, AMB_RIVER, vol, water_pan, 0U);
+    vol = (min_forge <= 10U) ? (uint8_t)((11U - min_forge) * 21U) : 0U;
+    sim_emit_audio(ctx, AUD_CMD_UPDATE_AMBIENCE, AMB_FORGE, vol, forge_pan, 0U);
+    vol = (min_hearth <= 10U) ? (uint8_t)((11U - min_hearth) * 18U) : 0U;
+    sim_emit_audio(ctx, AUD_CMD_UPDATE_AMBIENCE, AMB_HEARTH, vol, hearth_pan, 0U);
+    sim_emit_audio(ctx, AUD_CMD_UPDATE_AMBIENCE, AMB_CAVERN, 0U, 128U, 0U);
+
+    if (ctx->world_minute >= NIGHT_START_MINUTE) {
+        sim_emit_audio(ctx, AUD_CMD_UPDATE_AMBIENCE, AMB_CRICKET, 140U, 128U, 0U);
+        sim_emit_audio(ctx, AUD_CMD_UPDATE_AMBIENCE, AMB_BREEZE, 40U, 128U, 0U);
+    } else {
+        sim_emit_audio(ctx, AUD_CMD_UPDATE_AMBIENCE, AMB_BREEZE, 110U, 128U, 0U);
+        sim_emit_audio(ctx, AUD_CMD_UPDATE_AMBIENCE, AMB_CRICKET, 0U, 128U, 0U);
+    }
+}
+
+static void sim_cycle_custom_field(PlayerCustomization *c, uint8_t field, int8_t delta) {
+    uint8_t *ptr = NULL;
+    uint8_t mod = 1U;
+    switch (field) {
+        case 0U: ptr = &c->body_archetype; mod = 2U;  break;
+        case 1U: ptr = &c->skin_tone;      mod = 6U;  break;
+        case 2U: ptr = &c->hair_style;     mod = 12U; break;
+        case 3U: ptr = &c->hair_color;     mod = 8U;  break;
+        case 4U: ptr = &c->tunic_palette;  mod = 16U; break;
+        case 5U: ptr = &c->boots_accent;   mod = 8U;  break;
+        case 6U: ptr = &c->cloak_style;    mod = 6U;  break;
+        default: return;
+    }
+    if (delta >= 0) {
+        *ptr = (uint8_t)((*ptr + 1U) % mod);
+    } else {
+        *ptr = (uint8_t)((*ptr + mod - 1U) % mod);
+    }
+}
+
+static void sim_tick_title(EngineContext *ctx) {
+    PlayerInputState *in = &ctx->inputs[0];
+    if (input_just_pressed(in, BTN_UP)) {
+        ctx->title_cursor = (uint8_t)((ctx->title_cursor + 2U) % 3U);
+        sim_emit_audio(ctx, AUD_CMD_UI_FEEDBACK, SFX_UI_CURSOR, 0U, 0U, 0U);
+    } else if (input_just_pressed(in, BTN_DOWN)) {
+        ctx->title_cursor = (uint8_t)((ctx->title_cursor + 1U) % 3U);
+        sim_emit_audio(ctx, AUD_CMD_UI_FEEDBACK, SFX_UI_CURSOR, 0U, 0U, 0U);
+    } else if (ctx->title_cursor == 2U &&
+               (input_just_pressed(in, BTN_LEFT) || input_just_pressed(in, BTN_RIGHT))) {
+        uint8_t next = input_just_pressed(in, BTN_RIGHT) ?
+            (uint8_t)((ctx->local_players % MAX_LOCAL_PLAYERS) + 1U) :
+            (uint8_t)(((ctx->local_players + MAX_LOCAL_PLAYERS - 2U) % MAX_LOCAL_PLAYERS) + 1U);
+        engine_set_local_players(ctx, next);
+        sim_emit_audio(ctx, AUD_CMD_UI_FEEDBACK, SFX_UI_CURSOR, 0U, 0U, 0U);
+    } else if (input_just_pressed(in, BTN_A) || input_just_pressed(in, BTN_START)) {
+        if (ctx->title_cursor == 0U) {
+            sim_emit_audio(ctx, AUD_CMD_UI_FEEDBACK, SFX_UI_CONFIRM, 0U, 0U, 0U);
+            sim_start_new_game(ctx, ctx->local_players);
+        } else if (ctx->title_cursor == 1U) {
+            ctx->custom_player_idx = 0U;
+            ctx->custom_field = 0U;
+            ctx->menu_cursor = CUSTOM_RET_TITLE;
+            ctx->app_mode = APP_MODE_CUSTOMIZE;
+            sim_emit_audio(ctx, AUD_CMD_UI_FEEDBACK, SFX_UI_CONFIRM, 0U, 0U, 0U);
+        } else {
+            uint8_t next = (uint8_t)((ctx->local_players % MAX_LOCAL_PLAYERS) + 1U);
+            engine_set_local_players(ctx, next);
+            sim_emit_audio(ctx, AUD_CMD_UI_FEEDBACK, SFX_UI_CURSOR, 0U, 0U, 0U);
+        }
+    }
+    sim_update_npcs(ctx);
+}
+
+static void sim_tick_customize(EngineContext *ctx) {
+    PlayerInputState *in = &ctx->inputs[0];
+    uint8_t pidx = (ctx->custom_player_idx < MAX_LOCAL_PLAYERS) ? ctx->custom_player_idx : 0U;
+    if (input_just_pressed(in, BTN_UP)) {
+        ctx->custom_field = (uint8_t)((ctx->custom_field + 6U) % 7U);
+        sim_emit_audio(ctx, AUD_CMD_UI_FEEDBACK, SFX_UI_CURSOR, 0U, 0U, 0U);
+    } else if (input_just_pressed(in, BTN_DOWN)) {
+        ctx->custom_field = (uint8_t)((ctx->custom_field + 1U) % 7U);
+        sim_emit_audio(ctx, AUD_CMD_UI_FEEDBACK, SFX_UI_CURSOR, 0U, 0U, 0U);
+    } else if (input_just_pressed(in, BTN_LEFT)) {
+        sim_cycle_custom_field(&ctx->profiles[pidx].custom, ctx->custom_field, -1);
+        ctx->players[pidx].palette_id = ctx->profiles[pidx].custom.tunic_palette;
+        sim_emit_audio(ctx, AUD_CMD_UI_FEEDBACK, SFX_UI_CURSOR, 0U, 0U, 0U);
+    } else if (input_just_pressed(in, BTN_RIGHT)) {
+        sim_cycle_custom_field(&ctx->profiles[pidx].custom, ctx->custom_field, 1);
+        ctx->players[pidx].palette_id = ctx->profiles[pidx].custom.tunic_palette;
+        sim_emit_audio(ctx, AUD_CMD_UI_FEEDBACK, SFX_UI_CURSOR, 0U, 0U, 0U);
+    } else if (input_just_pressed(in, BTN_SELECT)) {
+        ctx->custom_player_idx = (uint8_t)((ctx->custom_player_idx + 1U) % ctx->local_players);
+        sim_emit_audio(ctx, AUD_CMD_UI_FEEDBACK, SFX_UI_CURSOR, 0U, 0U, 0U);
+    } else if (input_just_pressed(in, BTN_A) || input_just_pressed(in, BTN_B) ||
+               input_just_pressed(in, BTN_START)) {
+        sim_save_active_profiles(ctx);
+        sim_emit_audio(ctx, AUD_CMD_UI_FEEDBACK, SFX_UI_CONFIRM, 0U, 0U, 0U);
+        if (ctx->menu_cursor == CUSTOM_RET_TITLE) {
+            ctx->app_mode = APP_MODE_TITLE;
+        } else if (ctx->menu_cursor == CUSTOM_RET_MENU) {
+            ctx->app_mode = APP_MODE_MENU;
+        } else {
+            ctx->app_mode = APP_MODE_PLAY;
+            ctx->menu_cursor = 0U;
+        }
+    }
+}
+
+static void sim_tick_menu(EngineContext *ctx) {
+    PlayerInputState *in = &ctx->inputs[0];
+    if (input_just_pressed(in, BTN_UP)) {
+        ctx->menu_cursor = (uint8_t)((ctx->menu_cursor + 4U) % 5U);
+        sim_emit_audio(ctx, AUD_CMD_UI_FEEDBACK, SFX_UI_CURSOR, 0U, 0U, 0U);
+    } else if (input_just_pressed(in, BTN_DOWN)) {
+        ctx->menu_cursor = (uint8_t)((ctx->menu_cursor + 1U) % 5U);
+        sim_emit_audio(ctx, AUD_CMD_UI_FEEDBACK, SFX_UI_CURSOR, 0U, 0U, 0U);
+    } else if (ctx->menu_cursor == 2U &&
+               (input_just_pressed(in, BTN_LEFT) || input_just_pressed(in, BTN_RIGHT))) {
+        uint8_t next = input_just_pressed(in, BTN_RIGHT) ?
+            (uint8_t)((ctx->local_players % MAX_LOCAL_PLAYERS) + 1U) :
+            (uint8_t)(((ctx->local_players + MAX_LOCAL_PLAYERS - 2U) % MAX_LOCAL_PLAYERS) + 1U);
+        engine_set_local_players(ctx, next);
+        sim_emit_audio(ctx, AUD_CMD_UI_FEEDBACK, SFX_UI_CURSOR, 0U, 0U, 0U);
+    } else if (input_just_pressed(in, BTN_B) || input_just_pressed(in, BTN_START)) {
+        ctx->app_mode = APP_MODE_PLAY;
+        sim_emit_audio(ctx, AUD_CMD_UI_FEEDBACK, SFX_UI_CANCEL, 0U, 0U, 0U);
+    } else if (input_just_pressed(in, BTN_A)) {
+        if (ctx->menu_cursor == 0U) {
+            ctx->app_mode = APP_MODE_PLAY;
+        } else if (ctx->menu_cursor == 1U) {
+            ctx->custom_player_idx = 0U;
+            ctx->custom_field = 0U;
+            ctx->menu_cursor = CUSTOM_RET_MENU;
+            ctx->app_mode = APP_MODE_CUSTOMIZE;
+        } else if (ctx->menu_cursor == 2U) {
+            uint8_t next = (uint8_t)((ctx->local_players % MAX_LOCAL_PLAYERS) + 1U);
+            engine_set_local_players(ctx, next);
+        } else if (ctx->menu_cursor == 3U) {
+            uint8_t dst = (ctx->players[0].room_id == ROOM_ID_DUNGEON_F1) ?
+                          ROOM_ID_VILLAGE : ROOM_ID_DUNGEON_F1;
+            const RomMapTemplate *dmap = sim_room_map(ctx, dst);
+            uint8_t i;
+            for (i = 0U; i < ctx->local_players; i++) {
+                sim_enter_room(ctx, i, dst,
+                               (int16_t)(dmap != NULL ? dmap->spawn_x + (i & 1U) : 8U),
+                               (int16_t)(dmap != NULL ? dmap->spawn_y + (i >> 1) : 8U),
+                               dmap != NULL ? dmap->spawn_z : 0U,
+                               DIR_SOUTH, true);
+            }
+            ctx->app_mode = APP_MODE_PLAY;
+        } else if (ctx->menu_cursor == 4U) {
+            sim_save_active_profiles(ctx);
+            ctx->app_mode = APP_MODE_PLAY;
+            sim_open_dialogue(ctx, "Progress saved.");
+        }
+        sim_emit_audio(ctx, AUD_CMD_UI_FEEDBACK, SFX_UI_CONFIRM, 0U, 0U, 0U);
+    }
+}
+
+/* =========================================================================
+ * Public API Implementation
+ * ========================================================================= */
+bool engine_init(
+    EngineContext *ctx,
+    uint8_t *memory_block,
+    size_t block_size,
+    const RendererVTable *renderer,
+    void *render_mem,
+    struct AssetManager *assets,
+    void *audio_mem
+) {
+    size_t min_headless = ARENA_PERMANENT_BYTES + ARENA_SESSION_BYTES + ARENA_SCRATCH_BYTES;
+    size_t offset = 0U;
+    uint8_t i;
+
+    if (ctx == NULL || memory_block == NULL || block_size < min_headless) {
+        return false;
+    }
+
+    memset(ctx, 0, sizeof(*ctx));
+
+    arena_init(&ctx->permanent_arena, memory_block + offset, ARENA_PERMANENT_BYTES);
+    offset += ARENA_PERMANENT_BYTES;
+    arena_init(&ctx->session_arena, memory_block + offset, ARENA_SESSION_BYTES);
+    offset += ARENA_SESSION_BYTES;
+
+    if (block_size >= ARENA_TOTAL_TIER1_BYTES) {
+        arena_init(&ctx->media_arena, memory_block + offset, ARENA_MEDIA_BYTES);
+        offset += ARENA_MEDIA_BYTES;
+        arena_init(&ctx->scratch_arena, memory_block + offset, ARENA_SCRATCH_BYTES);
+    } else {
+        size_t media_cap = block_size - min_headless;
+        arena_init(&ctx->media_arena, memory_block + offset, media_cap);
+        offset += media_cap;
+        arena_init(&ctx->scratch_arena, memory_block + offset, ARENA_SCRATCH_BYTES);
+    }
+
+    ctx->day_number         = 1U;
+    ctx->world_minute       = DAY_START_MINUTE;
+    ctx->app_mode           = APP_MODE_TITLE;
+    ctx->local_players      = 1U;
+    ctx->active_music_zone  = ZONE_VILLAGE;
+    ctx->active_music_space = SPACE_OUTDOOR;
+    ctx->noise_room_id      = 0xFFU;
+
+    for (i = 0U; i < MAX_ACTIVE_ROOMS; i++) {
+        sim_init_room_instance(ctx, i);
+    }
+    for (i = 0U; i < MAX_LOCAL_PLAYERS; i++) {
+        sim_init_default_profile(&ctx->profiles[i], i);
+        ctx->inputs[i].triggered_dash_dir = DIR_NONE;
+        ctx->inputs[i].last_axis_dir      = DIR_NONE;
+        ctx->inputs[i].last_tap_dir       = DIR_NONE;
+        ctx->viewports[i].player_id       = i;
+    }
+
+    sim_load_primary_profile(ctx);
+
+    for (i = 0U; i < MAX_TOTAL_NPCS; i++) {
+        ctx->npcs_rt[i].npc_id         = i;
+        ctx->npcs_rt[i].assigned_owner = 0xFFU;
+        sim_sync_npc_to_schedule(ctx, i, true);
+    }
+
+    {
+        const RomMapTemplate *vmap = sim_room_map(ctx, ROOM_ID_VILLAGE);
+        sim_spawn_player_actor(ctx, 0U, ROOM_ID_VILLAGE,
+                               (int16_t)(vmap != NULL ? vmap->spawn_x : 8U),
+                               (int16_t)(vmap != NULL ? vmap->spawn_y : 8U),
+                               vmap != NULL ? vmap->spawn_z : 0U,
+                               DIR_SOUTH);
+    }
+
+    ctx->renderer   = renderer;
+    ctx->render_mem = render_mem;
+    ctx->assets     = assets;
+    ctx->audio_mem  = audio_mem;
+    ctx->sim_view.ctx           = ctx;
+    ctx->sim_view.av_sync       = &ctx->av_sync;
+    ctx->sim_view.frame_counter = 0U;
+
+    sim_emit_audio(ctx, AUD_CMD_SET_MAJOR_ZONE, ZONE_VILLAGE, SPACE_OUTDOOR, 0U, 0U);
+    sim_emit_audio(ctx, AUD_CMD_SET_TIME_PHASE, 0U, 0U, 0U, 0U);
+    return true;
+}
+
+void sim_configure_viewports(EngineContext *ctx, int16_t screen_w, int16_t screen_h) {
+    int16_t w = (screen_w > 0) ? screen_w : 1;
+    int16_t h = (screen_h > 0) ? screen_h : 1;
+    int16_t hw = (int16_t)(w / 2);
+    int16_t hh = (int16_t)(h / 2);
+    uint8_t i;
+
+    if (ctx == NULL) {
+        return;
+    }
+    for (i = 0U; i < MAX_LOCAL_PLAYERS; i++) {
+        ctx->viewports[i].player_id = i;
+        ctx->viewports[i].room_id   = ctx->players[i].room_id;
+    }
+
+    if (ctx->local_players <= 1U) {
+        ctx->viewports[0].rect.clip_x0 = 0;
+        ctx->viewports[0].rect.clip_y0 = 0;
+        ctx->viewports[0].rect.clip_x1 = w;
+        ctx->viewports[0].rect.clip_y1 = h;
+    } else if (ctx->local_players == 2U) {
+        if (w >= h) {
+            ctx->viewports[0].rect.clip_x0 = 0;
+            ctx->viewports[0].rect.clip_y0 = 0;
+            ctx->viewports[0].rect.clip_x1 = hw;
+            ctx->viewports[0].rect.clip_y1 = h;
+            ctx->viewports[1].rect.clip_x0 = hw;
+            ctx->viewports[1].rect.clip_y0 = 0;
+            ctx->viewports[1].rect.clip_x1 = w;
+            ctx->viewports[1].rect.clip_y1 = h;
+        } else {
+            ctx->viewports[0].rect.clip_x0 = 0;
+            ctx->viewports[0].rect.clip_y0 = 0;
+            ctx->viewports[0].rect.clip_x1 = w;
+            ctx->viewports[0].rect.clip_y1 = hh;
+            ctx->viewports[1].rect.clip_x0 = 0;
+            ctx->viewports[1].rect.clip_y0 = hh;
+            ctx->viewports[1].rect.clip_x1 = w;
+            ctx->viewports[1].rect.clip_y1 = h;
+        }
+    } else if (ctx->local_players == 3U) {
+        ctx->viewports[0].rect.clip_x0 = 0;
+        ctx->viewports[0].rect.clip_y0 = 0;
+        ctx->viewports[0].rect.clip_x1 = hw;
+        ctx->viewports[0].rect.clip_y1 = hh;
+        ctx->viewports[1].rect.clip_x0 = hw;
+        ctx->viewports[1].rect.clip_y0 = 0;
+        ctx->viewports[1].rect.clip_x1 = w;
+        ctx->viewports[1].rect.clip_y1 = hh;
+        ctx->viewports[2].rect.clip_x0 = 0;
+        ctx->viewports[2].rect.clip_y0 = hh;
+        ctx->viewports[2].rect.clip_x1 = w;
+        ctx->viewports[2].rect.clip_y1 = h;
+    } else {
+        ctx->viewports[0].rect.clip_x0 = 0;
+        ctx->viewports[0].rect.clip_y0 = 0;
+        ctx->viewports[0].rect.clip_x1 = hw;
+        ctx->viewports[0].rect.clip_y1 = hh;
+        ctx->viewports[1].rect.clip_x0 = hw;
+        ctx->viewports[1].rect.clip_y0 = 0;
+        ctx->viewports[1].rect.clip_x1 = w;
+        ctx->viewports[1].rect.clip_y1 = hh;
+        ctx->viewports[2].rect.clip_x0 = 0;
+        ctx->viewports[2].rect.clip_y0 = hh;
+        ctx->viewports[2].rect.clip_x1 = hw;
+        ctx->viewports[2].rect.clip_y1 = h;
+        ctx->viewports[3].rect.clip_x0 = hw;
+        ctx->viewports[3].rect.clip_y0 = hh;
+        ctx->viewports[3].rect.clip_x1 = w;
+        ctx->viewports[3].rect.clip_y1 = h;
+    }
+}
+
+void engine_set_local_players(EngineContext *ctx, uint8_t count) {
+    int16_t max_w = 0;
+    int16_t max_h = 0;
+    uint8_t i;
+
+    if (ctx == NULL) {
+        return;
+    }
+    if (count < 1U) { count = 1U; }
+    if (count > MAX_LOCAL_PLAYERS) { count = MAX_LOCAL_PLAYERS; }
+
+    /* Infer existing display bounds from active viewports (zero hardcoded pixels) */
+    for (i = 0U; i < ctx->local_players; i++) {
+        if (ctx->viewports[i].rect.clip_x1 > max_w) {
+            max_w = ctx->viewports[i].rect.clip_x1;
+        }
+        if (ctx->viewports[i].rect.clip_y1 > max_h) {
+            max_h = ctx->viewports[i].rect.clip_y1;
+        }
+    }
+
+    ctx->local_players = count;
+    for (i = 0U; i < MAX_LOCAL_PLAYERS; i++) {
+        if (i < count) {
+            if ((ctx->players[i].actor_flags & AFLAG_ACTIVE) == 0U) {
+                int16_t sx = (int16_t)(ctx->players[0].tile_x + (int16_t)(i & 1U));
+                int16_t sy = (int16_t)(ctx->players[0].tile_y + (int16_t)(i >> 1));
+                int16_t wx = sx, wy = sy;
+                sim_find_nearest_walkable(ctx, ctx->players[0].room_id, sx, sy,
+                                          ctx->players[0].elevation_z, &wx, &wy);
+                sim_spawn_player_actor(ctx, i, ctx->players[0].room_id,
+                                       wx, wy, ctx->players[0].elevation_z, DIR_SOUTH);
+            }
+        } else {
+            ctx->players[i].actor_flags = 0U;
+            sim_release_companion_if_needed(ctx, i);
+        }
+    }
+
+    if (max_w > 0 && max_h > 0) {
+        sim_configure_viewports(ctx, max_w, max_h);
+    }
+}
+
+void sim_start_new_game(EngineContext *ctx, uint8_t player_count) {
+    const RomMapTemplate *vmap;
+    uint8_t i;
+    if (ctx == NULL) {
+        return;
+    }
+    if (player_count < 1U) { player_count = 1U; }
+    if (player_count > MAX_LOCAL_PLAYERS) { player_count = MAX_LOCAL_PLAYERS; }
+
+    ctx->app_mode      = APP_MODE_PLAY;
+    ctx->menu_cursor   = 0U;
+    ctx->dialogue.active = 0U;
+    ctx->world_minute  = DAY_START_MINUTE;
+    ctx->clock_sub_ticks = 0U;
+    ctx->bell_rung_mask  = 0U;
+
+    vmap = sim_room_map(ctx, ROOM_ID_VILLAGE);
+    for (i = 0U; i < player_count; i++) {
+        int16_t sx = (int16_t)((vmap != NULL ? vmap->spawn_x : 8U) + (i & 1U));
+        int16_t sy = (int16_t)((vmap != NULL ? vmap->spawn_y : 8U) + (i >> 1));
+        sim_spawn_player_actor(ctx, i, ROOM_ID_VILLAGE, sx, sy,
+                               vmap != NULL ? vmap->spawn_z : 0U, DIR_SOUTH);
+    }
+    engine_set_local_players(ctx, player_count);
+    sim_spawn_dungeon_floor(ctx, ROOM_ID_DUNGEON_F1, 1U);
+    sim_update_music_bed(ctx);
+}
+
+void sim_get_actor_world_pos(const Actor *a, int32_t *out_wx, int32_t *out_wy) {
+    int32_t cur_wx;
+    int32_t cur_wy;
+    int32_t prev_wx;
+    int32_t prev_wy;
+    int32_t p;
+
+    if (a == NULL) {
+        return;
+    }
+    cur_wx = (int32_t)a->tile_x * TILE_UNITS;
+    cur_wy = (int32_t)a->tile_y * TILE_UNITS;
+    if (a->step_progress == 0U) {
+        if (out_wx != NULL) { *out_wx = cur_wx; }
+        if (out_wy != NULL) { *out_wy = cur_wy; }
+        return;
+    }
+    prev_wx = (int32_t)a->prev_tile_x * TILE_UNITS;
+    prev_wy = (int32_t)a->prev_tile_y * TILE_UNITS;
+    p = (int32_t)a->step_progress;
+    if (p > (int32_t)STEP_MAX) {
+        p = (int32_t)STEP_MAX;
+    }
+    if (out_wx != NULL) {
+        *out_wx = cur_wx + (((prev_wx - cur_wx) * p) / (int32_t)STEP_MAX);
+    }
+    if (out_wy != NULL) {
+        *out_wy = cur_wy + (((prev_wy - cur_wy) * p) / (int32_t)STEP_MAX);
+    }
+}
+
+bool sim_check_tile_collision(
+    const EngineContext *ctx,
+    uint8_t room_id,
+    int16_t x,
+    int16_t y,
+    uint8_t z
+) {
+    const RomMapTemplate *map;
+    if (ctx == NULL || room_id >= MAX_ACTIVE_ROOMS) {
+        return true;
+    }
+    map = sim_room_map(ctx, room_id);
+    if (map == NULL) {
+        return true;
+    }
+    return !room_is_tile_walkable(map, &ctx->rooms[room_id], g_tile_defs, x, y, z);
+}
+
+void sim_apply_noise(
+    EngineContext *ctx,
+    uint8_t room_id,
+    int16_t x,
+    int16_t y,
+    uint8_t radius
+) {
+    if (ctx == NULL || radius == 0U) {
+        return;
+    }
+    ctx->noise_room_id = room_id;
+    ctx->noise_x       = x;
+    ctx->noise_y       = y;
+    ctx->noise_radius  = radius;
+    ctx->noise_timer   = 20U;
+}
+
+void sim_open_dialogue(EngineContext *ctx, const char *text) {
+    size_t len = 0U;
+    if (ctx == NULL || text == NULL) {
+        return;
+    }
+    sim_copy_str(ctx->dialogue.text, sizeof(ctx->dialogue.text), text);
+    while (len < sizeof(ctx->dialogue.text) && ctx->dialogue.text[len] != '\0') {
+        len++;
+    }
+    ctx->dialogue.active      = 1U;
+    ctx->dialogue.char_count  = 0U;
+    ctx->dialogue.total_len   = (uint8_t)len;
+    ctx->dialogue.timer_accum = 0U;
+}
+
+void sim_enter_room(
+    EngineContext *ctx,
+    uint8_t player_idx,
+    uint8_t dst_room_id,
+    int16_t dst_x,
+    int16_t dst_y,
+    uint8_t dst_z,
+    uint8_t dst_dir,
+    bool is_major_zone
+) {
+    Actor *p;
+    const RomMapTemplate *dmap;
+    uint8_t i;
+
+    if (ctx == NULL || player_idx >= MAX_LOCAL_PLAYERS || dst_room_id >= MAX_ACTIVE_ROOMS) {
+        return;
+    }
+    p    = &ctx->players[player_idx];
+    dmap = sim_room_map(ctx, dst_room_id);
+    if (dmap == NULL) {
+        return;
+    }
+
+    p->room_id       = dst_room_id;
+    p->elevation_z   = dst_z;
+    p->tile_x        = dst_x;
+    p->tile_y        = dst_y;
+    p->prev_tile_x   = dst_x;
+    p->prev_tile_y   = dst_y;
+    p->facing_dir    = (dst_dir < 4U) ? dst_dir : DIR_SOUTH;
+    p->step_progress = 0U;
+    p->buffered_dir  = DIR_NONE;
+    p->state         = STATE_IDLE;
+    ctx->viewports[player_idx].room_id = dst_room_id;
+
+    if (dmap->is_dungeon != 0U) {
+        bool has_enemy = false;
+        for (i = 0U; i < MAX_ENEMIES; i++) {
+            if ((ctx->enemies[i].actor_flags & AFLAG_ACTIVE) != 0U &&
+                ctx->enemies[i].room_id == dst_room_id) {
+                has_enemy = true;
+                break;
+            }
+        }
+        if (ctx->rooms[dst_room_id].day_stamp != ctx->day_number || !has_enemy) {
+            sim_spawn_dungeon_floor(ctx, dst_room_id, 1U);
+        }
+        sim_update_fog_for_player(ctx, player_idx);
+    } else if (dst_room_id == ROOM_ID_GYM) {
+        sim_spawn_gym_boss(ctx);
+    }
+
+    if (is_major_zone) {
+        ctx->music_hysteresis_ticks = 0U;
+    }
+    sim_update_music_bed(ctx);
+}
+
+void sim_spawn_dungeon_floor(EngineContext *ctx, uint8_t room_id, uint8_t floor_num) {
+    RoomInstance *r;
+    const RomMapTemplate *map;
+    uint8_t i;
+    uint8_t slot = 0U;
+    uint8_t stalker_count;
+    uint8_t mob_count;
+    uint32_t seed;
+
+    if (ctx == NULL || room_id >= MAX_ACTIVE_ROOMS) {
+        return;
+    }
+    r   = &ctx->rooms[room_id];
+    map = sim_room_map(ctx, room_id);
+    if (map == NULL) {
+        return;
+    }
+
+    if (r->day_stamp != ctx->day_number) {
+        sim_init_room_instance(ctx, room_id);
+    }
+
+    /* Clear old entities for this room */
+    for (i = 0U; i < MAX_ENEMIES; i++) {
+        if (ctx->enemies[i].room_id == room_id) {
+            ctx->enemies[i].actor_flags = 0U;
+        }
+    }
+    for (i = 0U; i < MAX_TRAPS; i++) {
+        if (ctx->traps[i].room_id == room_id) {
+            ctx->traps[i].active = 0U;
+        }
+    }
+    for (i = 0U; i < MAX_LOOT_PILES; i++) {
+        if (ctx->loot[i].room_id == room_id) {
+            ctx->loot[i].active = 0U;
+        }
+    }
+
+    seed = sim_hash_u32((uint32_t)ctx->day_number * 97U +
+                        (uint32_t)floor_num * 31U + (uint32_t)room_id * 13U);
+
+    /* Use authored ROM spawn placements when available on Floor 1 */
+    if (floor_num == 1U) {
+        uint8_t auth_count = 0U;
+        const DungeonSpawnDef *defs = world_get_dungeon_spawns(map->template_id, &auth_count);
+        if (defs != NULL && auth_count > 0U) {
+            for (i = 0U; i < auth_count; i++) {
+                const DungeonSpawnDef *d = &defs[i];
+                while (slot < MAX_ENEMIES && (ctx->enemies[slot].actor_flags & AFLAG_ACTIVE) != 0U) {
+                    slot++;
+                }
+                if (slot >= MAX_ENEMIES) {
+                    break;
+                }
+                {
+                    Actor *en = &ctx->enemies[slot++];
+                    uint8_t hp = 60U;
+                    uint8_t flags = AFLAG_ACTIVE;
+                    if (d->actor_kind == ACTOR_MOB) {
+                        hp = (d->subtype == MOB_SLIME) ? 4U :
+                             ((d->subtype == MOB_SCARAB) ? 3U :
+                              ((d->subtype == MOB_BAT) ? 2U : 8U));
+                        if (d->subtype == MOB_BONE_GUARD) {
+                            flags = (uint8_t)(flags | AFLAG_SHIELD);
+                        }
+                    }
+                    memset(en, 0, sizeof(*en));
+                    en->entity_id     = (uint16_t)(300U + slot);
+                    en->kind          = d->actor_kind;
+                    en->room_id       = room_id;
+                    en->elevation_z   = d->elevation_z;
+                    en->tile_x        = (int16_t)d->tile_x;
+                    en->tile_y        = (int16_t)d->tile_y;
+                    en->prev_tile_x   = en->tile_x;
+                    en->prev_tile_y   = en->tile_y;
+                    en->target_x      = en->tile_x;
+                    en->target_y      = en->tile_y;
+                    en->facing_dir    = (d->facing_dir < 4U) ? d->facing_dir : DIR_SOUTH;
+                    en->hp            = hp;
+                    en->max_hp        = hp;
+                    en->owner_id      = 0xFFU;
+                    en->revive_target = 0xFFU;
+                    en->palette_id    = (d->actor_kind == ACTOR_STALKER) ?
+                                        (uint8_t)(12U + d->subtype) : d->subtype;
+                    en->actor_flags   = flags;
+                    sim_set_ai(en, AI_PATROL, d->subtype);
+                }
+            }
+            return;
+        }
+    }
+
+    /* Floors 1-3: 2 Stalkers; Floor 4+: 3 Stalkers */
+    stalker_count = (floor_num >= 4U) ? 3U : 2U;
+    for (i = 0U; i < stalker_count; i++) {
+        while (slot < MAX_ENEMIES && (ctx->enemies[slot].actor_flags & AFLAG_ACTIVE) != 0U) {
+            slot++;
+        }
+        if (slot >= MAX_ENEMIES) {
+            break;
+        }
+        {
+            uint32_t h = sim_hash_u32(seed + (uint32_t)i * 71U);
+            int16_t rx = (int16_t)(4U + (h % (map->width > 8U ? (uint32_t)(map->width - 8U) : 1U)));
+            int16_t ry = (int16_t)(4U + ((h >> 8) % (map->height > 8U ? (uint32_t)(map->height - 8U) : 1U)));
+            int16_t sx = rx, sy = ry;
+            Actor *s = &ctx->enemies[slot++];
+            sim_find_nearest_walkable(ctx, room_id, rx, ry, map->spawn_z, &sx, &sy);
+            if (sim_manhattan(sx, sy, (int16_t)map->spawn_x, (int16_t)map->spawn_y) < 7U) {
+                sim_find_nearest_walkable(ctx, room_id,
+                                          (int16_t)(map->width - 5U),
+                                          (int16_t)(map->height - 5U),
+                                          map->spawn_z, &sx, &sy);
+            }
+            memset(s, 0, sizeof(*s));
+            s->entity_id   = (uint16_t)(300U + slot);
+            s->kind        = ACTOR_STALKER;
+            s->room_id     = room_id;
+            s->elevation_z = map->spawn_z;
+            s->tile_x      = sx;
+            s->tile_y      = sy;
+            s->prev_tile_x = sx;
+            s->prev_tile_y = sy;
+            s->target_x    = sx;
+            s->target_y    = sy;
+            s->facing_dir  = DIR_SOUTH;
+            s->hp          = 60U;
+            s->max_hp      = 60U;
+            s->owner_id    = 0xFFU;
+            s->revive_target = 0xFFU;
+            s->palette_id  = (uint8_t)(12U + i);
+            s->actor_flags = AFLAG_ACTIVE;
+            sim_set_ai(s, AI_PATROL, i);
+        }
+    }
+
+    /* Minor dungeon mobs with floor scaling (+1 HP per 3 floors, cap 2x) */
+    mob_count = (uint8_t)(6U + (floor_num > 4U ? 4U : floor_num));
+    for (i = 0U; i < mob_count; i++) {
+        while (slot < MAX_ENEMIES && (ctx->enemies[slot].actor_flags & AFLAG_ACTIVE) != 0U) {
+            slot++;
+        }
+        if (slot >= MAX_ENEMIES) {
+            break;
+        }
+        {
+            uint32_t h = sim_hash_u32(seed + 500U + (uint32_t)i * 43U);
+            uint8_t mtype = (uint8_t)(h & 3U);
+            uint8_t base_hp = (mtype == MOB_SLIME) ? 4U :
+                              ((mtype == MOB_SCARAB) ? 3U :
+                               ((mtype == MOB_BAT) ? 2U : 8U));
+            uint8_t bonus = (floor_num >= 4U) ? (uint8_t)((floor_num - 1U) / 3U) : 0U;
+            uint8_t hp = (uint8_t)(base_hp + bonus);
+            int16_t rx = (int16_t)(2U + (h % (map->width > 4U ? (uint32_t)(map->width - 4U) : 1U)));
+            int16_t ry = (int16_t)(2U + ((h >> 8) % (map->height > 4U ? (uint32_t)(map->height - 4U) : 1U)));
+            int16_t mx = rx, my = ry;
+            Actor *m = &ctx->enemies[slot++];
+            if (hp > (uint8_t)(base_hp * 2U)) {
+                hp = (uint8_t)(base_hp * 2U);
+            }
+            sim_find_nearest_walkable(ctx, room_id, rx, ry, map->spawn_z, &mx, &my);
+            memset(m, 0, sizeof(*m));
+            m->entity_id   = (uint16_t)(400U + slot);
+            m->kind        = ACTOR_MOB;
+            m->room_id     = room_id;
+            m->elevation_z = map->spawn_z;
+            m->tile_x      = mx;
+            m->tile_y      = my;
+            m->prev_tile_x = mx;
+            m->prev_tile_y = my;
+            m->facing_dir  = (uint8_t)((h >> 16) & 3U);
+            m->hp          = hp;
+            m->max_hp      = hp;
+            m->owner_id    = 0xFFU;
+            m->revive_target = 0xFFU;
+            m->actor_flags = (uint8_t)(AFLAG_ACTIVE | ((mtype == MOB_BONE_GUARD) ? AFLAG_SHIELD : 0U));
+            sim_set_ai(m, AI_PATROL, mtype);
+        }
+    }
+}
+
+void sim_trigger_midnight_rollover(EngineContext *ctx) {
+    const RomMapTemplate *vmap;
+    uint8_t i;
+
+    if (ctx == NULL) {
+        return;
+    }
+
+    ctx->day_number++;
+    ctx->world_minute    = DAY_START_MINUTE;
+    ctx->clock_sub_ticks = 0U;
+    ctx->bell_rung_mask  = 0U;
+
+    /* Reset dungeon room deltas cleanly for Day N+1 */
+    for (i = 0U; i < MAX_ACTIVE_ROOMS; i++) {
+        const RomMapTemplate *map = sim_room_map(ctx, i);
+        if (map != NULL && map->is_dungeon != 0U) {
+            sim_init_room_instance(ctx, i);
+            sim_spawn_dungeon_floor(ctx, i, 1U);
+        }
+    }
+
+    /* ZERO-PENALTY: 100% of unbanked loot banked, all players wake safe at home */
+    vmap = sim_room_map(ctx, ROOM_ID_VILLAGE);
+    for (i = 0U; i < ctx->local_players; i++) {
+        uint32_t total = (uint32_t)ctx->profiles[i].gems_banked +
+                         (uint32_t)ctx->profiles[i].gems_unbanked;
+        ctx->profiles[i].gems_banked   = (total > 65000U) ? 65000U : (uint16_t)total;
+        ctx->profiles[i].gems_unbanked = 0U;
+        ctx->profiles[i].active_soup   = 0U;
+        ctx->profiles[i].soup_charges  = 0U;
+        ctx->players[i].hp             = ctx->players[i].max_hp;
+        ctx->players[i].state          = STATE_IDLE;
+        ctx->players[i].state_timer    = 0U;
+        sim_enter_room(ctx, i, ROOM_ID_VILLAGE,
+                       (int16_t)((vmap != NULL ? vmap->spawn_x : 8U) + (i & 1U)),
+                       (int16_t)((vmap != NULL ? vmap->spawn_y : 8U) + (i >> 1)),
+                       vmap != NULL ? vmap->spawn_z : 0U,
+                       DIR_SOUTH, true);
+    }
+
+    ctx->save_dirty = 1U;
+    sim_save_active_profiles(ctx);
+    sim_emit_audio(ctx, AUD_CMD_SET_TIME_PHASE, 0U, 0U, 0U, 0U);
+    sim_emit_audio(ctx, AUD_CMD_PLAY_SFX, SFX_BELL_TOLL, 128U, 220U, 0U);
+    sim_open_dialogue(ctx, "Dawn breaks. You wake safe with all your loot.");
+}
+
+void sim_tick_60hz(EngineContext *ctx) {
+    uint8_t i;
+    if (ctx == NULL) {
+        return;
+    }
+
+    ctx->sim_tick_count++;
+    if (ctx->av_sync.impact_flash > 16U) {
+        ctx->av_sync.impact_flash = (uint8_t)(ctx->av_sync.impact_flash - 16U);
+    } else {
+        ctx->av_sync.impact_flash = 0U;
+    }
+
+    if (ctx->app_mode == APP_MODE_TITLE) {
+        sim_tick_title(ctx);
+        return;
+    }
+    if (ctx->app_mode == APP_MODE_CUSTOMIZE) {
+        sim_tick_customize(ctx);
+        return;
+    }
+    if (ctx->app_mode == APP_MODE_MENU) {
+        sim_tick_menu(ctx);
+        return;
+    }
+
+    /* Active dialogue: silent reveal (zero talking blips) */
+    if (ctx->dialogue.active != 0U) {
+        PlayerInputState *in = &ctx->inputs[0];
+        if (ctx->dialogue.char_count < ctx->dialogue.total_len) {
+            uint16_t next = (uint16_t)ctx->dialogue.char_count + 2U;
+            ctx->dialogue.char_count = (next > ctx->dialogue.total_len) ?
+                                       ctx->dialogue.total_len : (uint8_t)next;
+        }
+        if (input_just_pressed(in, BTN_A) || input_just_pressed(in, BTN_B)) {
+            if (ctx->dialogue.char_count < ctx->dialogue.total_len) {
+                ctx->dialogue.char_count = ctx->dialogue.total_len;
+            } else {
+                ctx->dialogue.active = 0U;
+                sim_emit_audio(ctx, AUD_CMD_UI_FEEDBACK, SFX_UI_CONFIRM, 0U, 0U, 0U);
+            }
+        }
+        return;
+    }
+
+    /* Start toggles Pause/Menu; Select toggles split-screen player count quick-cycle */
+    if (input_just_pressed(&ctx->inputs[0], BTN_START)) {
+        ctx->menu_cursor = 0U;
+        ctx->app_mode = APP_MODE_MENU;
+        sim_emit_audio(ctx, AUD_CMD_UI_FEEDBACK, SFX_UI_CONFIRM, 0U, 0U, 0U);
+        return;
+    }
+
+    sim_update_day_clock(ctx);
+
+    for (i = 0U; i < ctx->local_players; i++) {
+        sim_update_player(ctx, i);
+        sim_update_fog_for_player(ctx, i);
+    }
+
+    sim_update_enemies(ctx);
+    sim_update_npcs(ctx);
+    sim_update_world_entities(ctx);
+    sim_update_music_bed(ctx);
+
+    if (ctx->noise_timer > 0U) {
+        ctx->noise_timer--;
+    }
+
+    /* Proximity ambience scan every 10 ticks (6 Hz) */
+    ctx->ambience_tick++;
+    if (ctx->ambience_tick >= 10U) {
+        ctx->ambience_tick = 0U;
+        sim_scan_ambience(ctx);
+    }
+}
+
+void engine_step_frame(
+    EngineContext *ctx,
+    uint32_t dt_us,
+    const uint16_t raw_pads[4],
+    uint8_t active_pad_count
+) {
+    uint32_t ticks = 0U;
+    uint8_t interp_alpha;
+    uint8_t i;
+
+    if (ctx == NULL) {
+        return;
+    }
+    if (dt_us > 100000U) {
+        dt_us = 100000U;
+    }
+
+    ctx->accumulator_us += dt_us;
+    while (ctx->accumulator_us >= SIM_TICK_US && ticks < MAX_CATCHUP_TICKS) {
+        if (ticks == 0U) {
+            for (i = 0U; i < MAX_LOCAL_PLAYERS; i++) {
+                uint16_t raw = (raw_pads != NULL && i < active_pad_count) ? raw_pads[i] : 0U;
+                input_update_player(&ctx->inputs[i], raw);
+            }
+        } else {
+            for (i = 0U; i < MAX_LOCAL_PLAYERS; i++) {
+                ctx->inputs[i].prev_pad = ctx->inputs[i].curr_pad;
+                ctx->inputs[i].triggered_dash_dir = DIR_NONE;
+            }
+        }
+        ctx->accumulator_us -= SIM_TICK_US;
+        sim_tick_60hz(ctx);
+        ticks++;
+    }
+
+    /* Mandatory v1.1 fix: clamp residual accumulator so alpha never wraps uint8_t */
+    if (ticks == MAX_CATCHUP_TICKS && ctx->accumulator_us >= SIM_TICK_US) {
+        ctx->accumulator_us = SIM_TICK_US - 1U;
+    }
+
+    interp_alpha = (uint8_t)((ctx->accumulator_us * 255U) / SIM_TICK_US);
+
+    /* Update camera viewports with smooth interpolated positions + shake */
+    for (i = 0U; i < ctx->local_players; i++) {
+        int32_t wx = 0;
+        int32_t wy = 0;
+        sim_get_actor_world_pos(&ctx->players[i], &wx, &wy);
+        ctx->viewports[i].room_id = ctx->players[i].room_id;
+        ctx->viewports[i].cam_wx  = wx;
+        ctx->viewports[i].cam_wy  = wy;
+        if (ctx->viewports[i].shake_ticks > 0U) {
+            ctx->viewports[i].shake_ticks--;
+        }
+    }
+
+    ctx->sim_view.frame_counter++;
+    if (ctx->renderer != NULL && ctx->renderer->render_frame != NULL) {
+        ctx->renderer->render_frame(
+            ctx->render_mem,
+            &ctx->sim_view,
+            ctx->viewports,
+            ctx->local_players,
+            interp_alpha
+        );
+    }
+}

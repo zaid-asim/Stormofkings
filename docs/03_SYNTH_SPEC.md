@@ -453,3 +453,20 @@ Every byte of `mod_audio` on Tier 1 hardware (JioPhone KaiOS / Linux `/dev/fb0` 
 | **TOTAL TIER 1 AUDIO FOOTPRINT** | **Complete music, ambience, SFX & echo engine** | **~22.0 KB (8 KB headroom under 30 KB cap)** |
 
 * **Estimated CPU Cost (Tier 1, 22,050 Hz):** Roughly 120–180 integer instructions per output sample across all 10 active channels (~3.5 million simple integer ops/sec)—consuming less than 3% of a single 1.1 GHz JioPhone Cortex-A7 core and less than 0.1% of a desktop PC core.
+
+
+---
+
+## v1.1 Locked Spec Patches (2026-12-29 — Overrides Above)
+
+See [`PHASE0_LOCKED_DECISIONS.md`](PHASE0_LOCKED_DECISIONS.md):
+- **Tier 1 Channels:** Canonical **10 channels** (`6` Music + `2` SFX + `2` Ambience).
+- **DSP Safety Fixes:**
+  - `soft_clip_q15()`: clamp strictly to `[-32767, 32767]`.
+  - `engine_fm_step()`: cast signed intermediates to `uint32_t` before left-shifting (no signed shift UB).
+  - `engine_ks_step()`: `512`-sample delay buffers at `22,050 Hz` (`1,024` or 2× upsampled at `44.1/48 kHz`) for clean `E2` (82 Hz) low notes.
+  - `svf_process()`: sample-rate-accurate `f_q12` computed in `audio_init(sample_rate)` for `11025 / 22050 / 44100 / 48000 Hz`.
+  - `lfsr`: `((lfsr & 1u) ? 0xB400u : 0u)` (no unary minus on unsigned).
+- **Zero `__attribute__((packed))`:** Natural C structs in RAM; explicit byte decoding for score data.
+- **Dialogue Tick:** Optional paper-scroll tick defaults **OFF** (silent text; strictly zero villager voices).
+- **Review Exports:** Dev-only offline `.wav` review exports permitted; shipped game keeps `0 KB` of audio files.

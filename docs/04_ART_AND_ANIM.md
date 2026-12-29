@@ -314,3 +314,17 @@ typedef struct __attribute__((packed)) {
   * Any single decompressed Tier 1 frame exceeds the LRU cache slot limit.
 
 All four Phase 0 master specifications (`01_GDD.md`, `02_ENGINE_SPEC.md`, `03_SYNTH_SPEC.md` v2.0, and `04_ART_AND_ANIM.md`) are now complete and cross-checked. Every gameplay mechanic, memory byte, networking edge case, musical fade, and pixel pipeline rule is locked in and ready to translate directly into pure ISO C99 code.
+
+
+---
+
+## v1.1 Locked Spec Patches (2026-12-29 — Overrides Above)
+
+See [`PHASE0_LOCKED_DECISIONS.md`](PHASE0_LOCKED_DECISIONS.md):
+- **Official Title:** `Zaid Asim` (zero slogans on title screen, window title, or launcher).
+- **NO Dialogue Portraits:** Pure Pokémon GBA-style full-width bottom text box, crisp silent text reveal, zero portraits, zero talking blips.
+- **Character Customization Layers:** Modular overlays for `body_archetype` (`0..1`), `skin_tone` (`0..5`, indices 2–4), `hair_style` (`0..11`), `hair_color` (`0..7`), `tunic_palette` (`0..15`, indices 5–8), `boots_accent` (`0..7`, indices 9–11), `cloak_style` (`0..5`).
+- **Tier 1 Art Method (Path C):** Deterministic Python/C99 pixel-art generator producing genuine `16×16` / `16×24` 4bpp sprites matching final `.rpak` anchors and ≤16 hue-shifted palettes; cleanly swappable with Aseprite PNGs later. Lock Tier 1 completely before Tier 2/3.
+- **Maps & Font:** JSON (ASCII-grid + metadata) compiled at build time to `const` ROM C arrays; English ASCII `5×7` bitmap font (`640 B` ROM).
+- **`.rpak` Container:** `RpakEntry = 24 B`, parsed via explicit Little-Endian readers (zero `__attribute__((packed))`).
+- **Dimmed Explored Fog:** Outside the `7`-tile (`9` with Sera) logical torch radius, previously explored tiles render dimmed static architecture ONLY (no Stalkers/mobs visible outside light radius).

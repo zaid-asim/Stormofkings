@@ -1,0 +1,288 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>Zaid Asim</title>
+  <style>
+    :root {
+      --bg: #121016;
+      --panel: #1f1b24;
+      --border: #4a4138;
+      --gold: #d9a74a;
+      --text: #ece6d8;
+      --muted: #9e9689;
+    }
+    * { box-sizing: border-box; user-select: none; -webkit-user-select: none; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      background: var(--bg);
+      color: var(--text);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+    }
+    .topbar {
+      width: 100%;
+      max-width: 980px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 6px 12px;
+      gap: 8px;
+      font-size: 13px;
+    }
+    .title {
+      color: var(--gold);
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      font-size: 15px;
+    }
+    .controls {
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+      align-items: center;
+    }
+    button.btn {
+      background: var(--panel);
+      color: var(--text);
+      border: 1px solid var(--border);
+      padding: 4px 10px;
+      font: inherit;
+      font-size: 12px;
+      cursor: pointer;
+    }
+    button.btn:hover { border-color: var(--gold); }
+    button.btn.active { background: var(--gold); color: #1a1423; font-weight: 700; }
+    .stage {
+      flex: 1;
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 0;
+      padding: 4px 8px;
+    }
+    canvas#game {
+      image-rendering: pixelated;
+      image-rendering: crisp-edges;
+      border: 2px solid var(--border);
+      background: #0b090e;
+      max-width: 100%;
+      max-height: 100%;
+      aspect-ratio: 4 / 3;
+      width: auto;
+      height: 100%;
+      object-fit: contain;
+    }
+    .hint {
+      color: var(--muted);
+      font-size: 11px;
+      padding: 4px 10px 8px;
+      text-align: center;
+      max-width: 980px;
+    }
+    .touch-pad {
+      display: none;
+      width: 100%;
+      max-width: 480px;
+      justify-content: space-between;
+      align-items: center;
+      padding: 6px 14px 12px;
+      gap: 12px;
+    }
+    .dpad {
+      display: grid;
+      grid-template-columns: repeat(3, 44px);
+      grid-template-rows: repeat(3, 44px);
+      gap: 4px;
+    }
+    .abpad {
+      display: flex;
+      gap: 10px;
+      align-items: center;
+    }
+    .tbtn {
+      background: rgba(34, 30, 42, 0.9);
+      color: var(--text);
+      border: 2px solid var(--border);
+      border-radius: 6px;
+      font: inherit;
+      font-weight: 700;
+      font-size: 14px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      touch-action: none;
+    }
+    .tbtn.round { width: 52px; height: 52px; border-radius: 50%; }
+    .tbtn.small { padding: 8px 10px; font-size: 11px; }
+    .tbtn.pressed { background: var(--gold); color: #1a1423; }
+    @media (hover: none) and (pointer: coarse), (max-width: 720px) {
+      .touch-pad { display: flex; }
+      .hint { display: none; }
+      canvas#game { height: auto; width: 100%; }
+    }
+  </style>
+</head>
+<body>
+  <div class="topbar">
+    <span class="title">Zaid Asim</span>
+    <div class="controls">
+      <button class="btn active" data-p="1">1P</button>
+      <button class="btn" data-p="2">2P</button>
+      <button class="btn" data-p="3">3P</button>
+      <button class="btn" data-p="4">4P</button>
+      <button class="btn" id="btn-audio">Audio: On</button>
+      <a class="btn" href="../../index.html" style="text-decoration:none;">Builds</a>
+    </div>
+  </div>
+  <div class="stage">
+    <canvas id="game" width="320" height="240"></canvas>
+  </div>
+  <div class="hint">
+    P1: WASD + F(A) G(B) Tab(Start) &middot; P2: IJKL + U(A) O(B) P(Start) &middot; P3: Arrows + RCtrl(A) RShift(B) Enter(Start) &middot; P4: Num8456 + 7(A) 9(B) 0(Start) &middot; Double-tap Dir: Dash
+  </div>
+  <div class="touch-pad">
+    <div class="dpad">
+      <div></div><button class="tbtn" data-bit="1">U</button><div></div>
+      <button class="tbtn" data-bit="4">L</button><div></div><button class="tbtn" data-bit="8">R</button>
+      <div></div><button class="tbtn" data-bit="2">D</button><div></div>
+    </div>
+    <button class="tbtn small" data-bit="64">START</button>
+    <div class="abpad">
+      <button class="tbtn round" data-bit="32">B</button>
+      <button class="tbtn round" data-bit="16">A</button>
+    </div>
+  </div>
+
+  <script>
+    window.RelicAudio = {
+      ctx: null,
+      node: null,
+      muted: false,
+      init: function(pullFn) {
+        if (this.ctx) {
+          if (this.ctx.state === 'suspended') this.ctx.resume();
+          return;
+        }
+        var AC = window.AudioContext || window.webkitAudioContext;
+        if (!AC) return;
+        this.ctx = new AC({ sampleRate: 22050 });
+        var self = this;
+        var bufSize = 512;
+        this.node = this.ctx.createScriptProcessor(bufSize, 0, 2);
+        this.node.onaudioprocess = function(e) {
+          var outL = e.outputBuffer.getChannelData(0);
+          var outR = e.outputBuffer.getChannelData(1);
+          if (self.muted || !window.Module || !Module._wasm_audio_pull) {
+            outL.fill(0);
+            outR.fill(0);
+            return;
+          }
+          var ptr = Module._wasm_audio_pull(bufSize);
+          var heap = Module.HEAP16;
+          var base = ptr >> 1;
+          for (var i = 0; i < bufSize; i++) {
+            outL[i] = heap[base + i * 2] / 32768.0;
+            outR[i] = heap[base + i * 2 + 1] / 32768.0;
+          }
+        };
+        this.node.connect(this.ctx.destination);
+      },
+      toggleMute: function() {
+        this.muted = !this.muted;
+        return this.muted;
+      }
+    };
+
+    window.RelicKeys = new Int32Array(4);
+    var keyMap = {
+      'KeyW': [0, 1], 'KeyS': [0, 2], 'KeyA': [0, 4], 'KeyD': [0, 8],
+      'KeyF': [0, 16], 'KeyG': [0, 32], 'Tab': [0, 64], 'Backquote': [0, 128],
+      'Space': [0, 16], 'KeyE': [0, 16], 'KeyQ': [0, 32],
+      'KeyI': [1, 1], 'KeyK': [1, 2], 'KeyJ': [1, 4], 'KeyL': [1, 8],
+      'KeyU': [1, 16], 'KeyO': [1, 32], 'KeyP': [1, 64],
+      'ArrowUp': [2, 1], 'ArrowDown': [2, 2], 'ArrowLeft': [2, 4], 'ArrowRight': [2, 8],
+      'ControlRight': [2, 16], 'ShiftRight': [2, 32], 'Enter': [2, 64],
+      'Numpad8': [3, 1], 'Numpad5': [3, 2], 'Numpad4': [3, 4], 'Numpad6': [3, 8],
+      'Numpad7': [3, 16], 'Numpad9': [3, 32], 'Numpad0': [3, 64]
+    };
+    window.addEventListener('keydown', function(e) {
+      if (window.RelicAudio) window.RelicAudio.init();
+      var m = keyMap[e.code];
+      if (m) {
+        e.preventDefault();
+        window.RelicKeys[m[0]] |= m[1];
+      }
+    }, { passive: false });
+    window.addEventListener('keyup', function(e) {
+      var m = keyMap[e.code];
+      if (m) {
+        e.preventDefault();
+        window.RelicKeys[m[0]] &= ~m[1];
+      }
+    }, { passive: false });
+    window.addEventListener('pointerdown', function() {
+      if (window.RelicAudio) window.RelicAudio.init();
+    });
+
+    document.querySelectorAll('.tbtn[data-bit]').forEach(function(btn) {
+      var bit = parseInt(btn.getAttribute('data-bit'), 10);
+      var set = function(on) {
+        if (on) {
+          window.RelicAudio.init();
+          window.RelicKeys[0] |= bit;
+          btn.classList.add('pressed');
+        } else {
+          window.RelicKeys[0] &= ~bit;
+          btn.classList.remove('pressed');
+        }
+      };
+      btn.addEventListener('pointerdown', function(e) { e.preventDefault(); set(true); });
+      btn.addEventListener('pointerup', function(e) { e.preventDefault(); set(false); });
+      btn.addEventListener('pointercancel', function() { set(false); });
+      btn.addEventListener('pointerleave', function() { set(false); });
+    });
+
+    document.querySelectorAll('button[data-p]').forEach(function(btn) {
+      btn.addEventListener('click', function() {
+        var count = parseInt(btn.getAttribute('data-p'), 10);
+        document.querySelectorAll('button[data-p]').forEach(function(b) { b.classList.remove('active'); });
+        btn.classList.add('active');
+        if (window.Module && Module._wasm_set_players) Module._wasm_set_players(count);
+      });
+    });
+
+    document.getElementById('btn-audio').addEventListener('click', function() {
+      window.RelicAudio.init();
+      var muted = window.RelicAudio.toggleMute();
+      this.textContent = muted ? 'Audio: Off' : 'Audio: On';
+    });
+
+    var canvas = document.getElementById('game');
+    var ctx2d = canvas.getContext('2d', { alpha: false });
+    var imgData = ctx2d.createImageData(320, 240);
+    window.RelicBlitRGBA = function(rgbaPtr) {
+      var src = new Uint8ClampedArray(Module.HEAPU8.buffer, rgbaPtr, 320 * 240 * 4);
+      imgData.data.set(src);
+      ctx2d.putImageData(imgData, 0, 0);
+    };
+
+    var Module = {
+      canvas: canvas,
+      locateFile: function(path) {
+        return path;
+      }
+    };
+  </script>
+  <script src="zaid_asim.js"></script>
+</body>
+</html>

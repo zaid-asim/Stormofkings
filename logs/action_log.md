@@ -125,3 +125,44 @@ All timestamps are UTC. Secrets, tokens, credentials, and raw private chain-of-t
 ### Git Sync
 - Previous commit: `d6cdda2`.
 - Staged, committed, and pushed to `origin/main` immediately after updating logs.
+
+---
+
+## Session 001 — Turns 5–11 Checkpoint — 2026-12-29T18:17:10Z (Emergency GitHub Sync Before Usage Exhaustion)
+
+### Completed & Verified Modules Ready for Integration
+1. **Docs & Constitution (v1.1 + Rules 11–16):**
+   - `AGENTS.md` & `docs/05_AI_RULES_AND_GUARDRAILS.md` (byte-for-byte identical)
+   - `docs/PHASE0_LOCKED_DECISIONS.md`
+   - `docs/06_VISUAL_CRAFTSMANSHIP.md`
+   - Patched `docs/01_GDD.md`, `docs/02_ENGINE_SPEC.md`, `docs/03_SYNTH_SPEC.md`, `docs/04_ART_AND_ANIM.md`
+2. **Scaffold & Build/Preview Pipeline:**
+   - `.gitignore`, `.nojekyll`, root `index.html` (`Zaid Asim` launcher), `builds/v1/index.html`, `Makefile`
+   - `src/hal/hal.h`, `src/hal/hal_wasm.c`, `src/hal/hal_pc_sdl.c`
+   - `src/core/arena.{h,c}`, `src/core/engine_types.h` (`TileCell=4B`, `Actor=48B`, `PlayerCustomization=8B`, `RoomInstance=744B`, `ARENA_TOTAL_TIER1_BYTES=350KB`)
+   - `tests/test_runner.c`, `tools/export_previews.c`
+   - Installed toolchain: `emscripten 3.1.6`, `libsdl2-dev 2.30.0`
+3. **Subagent 1 — CoreUtil Engineer (`PASSED` strict C99, ASan/UBSan, forbidden-symbol grep):**
+   - `src/core/mod_flowfield.{h,c}`
+   - `src/persist/mod_persist.{h,c}` (`profile=324 B`, `room_delta=482 B`)
+   - `src/input/mod_input.{h,c}`
+4. **Subagent 2 — World Data Engineer (`PASSED` strict C99, ASan/UBSan, BFS reachability, forbidden-symbol grep):**
+   - `tools/map_compiler.py`
+   - `assets_src/maps/{village,dungeon_f1,temple,gym}.json`
+   - `src/core/world_maps.{h,c}` (ROM cells = `29,440 B`, zero BSS)
+   - `src/core/npc_data.{h,c}` (20 named + 12 ambient = 32 NPCs, 148 verified walkable waypoints)
+5. **Subagent 3 — Pixel Art & Rpak Engineer (check status below — in progress or finishing)**
+6. **Subagent 4 — DSP Audio Engineer (`PASSED` strict C99, ASan/UBSan, `nm` zero globals, forbidden-symbol grep):**
+   - `src/audio/dsp_tables.h`, `src/audio/mod_audio.{h,c}` (`sizeof(AudioState)=14,284 B`, all 4 suites, 10 channels, all 5 DSP fixes)
+7. **Subagent 5 — Software Renderer Engineer (`PASSED` strict C99, ASan/UBSan, forbidden-symbol grep):**
+   - `src/gfx/render_sw_4bpp.{h,c}` (`sizeof(RendererSwState)=153,632 B`, cast wall/bridge shadows, 640B 5x7 font, zero-portrait dialogue, fog-of-war occlusion, 4-way split-screen, customization UI)
+8. **Subagent 6 — Simulation Engineer (`PASSED` strict C99, ASan/UBSan, forbidden-symbol grep):**
+   - `src/core/mod_sim.{h,c}` (`sizeof(EngineContext)=10,000 B`, full 60 Hz sim, STEP_MAX=240, double-tap dash, 3-hit combo, digging, Stalkers, mobs, companions, zero-penalty midnight)
+
+### Pending Next Steps (When Next Session Starts)
+1. **Recommended model:** **Helium Medium**
+2. Check if Subagent 3 (`Pixel Art & Rpak Engineer`) finished `tools/gen_tier1_art.py`, `tools/rpak_packer.c`, `src/assets/mod_assets.{h,c}`, `src/assets/asset_ids.h`, and `builds/v1/assets_tier1.rpak`.
+3. Verify `rsw_read_4bpp()` nibble packing matches `tools/rpak_packer.c` / `mod_assets.c` (high-nibble-first vs low-nibble-first).
+4. Run `make audit && make test && make san && make previews && make wasm`.
+5. Visually inspect `build/visual_audit/*.png` and `build/preview_*.ppm` before finalizing `builds/v1/`.
+6. Commit & push `builds/v1/zaid_asim.{js,wasm,data}`, `assets_tier1.rpak`, and final audit report.
