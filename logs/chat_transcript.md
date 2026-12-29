@@ -1511,3 +1511,148 @@ All 5 specs are now locked and pushed to `origin/main`. Before starting the firs
 1. Which module you want to build first, and
 2. Your preference for **Generic Villagers** (count/cap, ambient vs interactable, and whether they yield/pass through players on narrow tiles).
 ````
+
+---
+
+## Session 001 — Turn 4 — 2026-12-29T17:12:16Z
+
+### USER (Verbatim)
+
+````text
+So now tell me every issue and every problem, questions, doubts, and how the execution should be and everything right in detail, how the visuals are going to be made, how everything is going to work. Ask everything you need to know and everything you are confused with and all the preferences and everything and don't assume anything. So ask me everything, analyze first the whole of the project and ask in details everything, every doubt and how to manage everything.
+````
+
+### ASSISTANT (Verbatim)
+
+````markdown
+I audited the full 5-document suite end-to-end and checked what is actually installed in this VM (`gcc 13.3.0`, `clang`, `make`, `cmake`, `python3`, `node` are available; `libsdl2-dev`, `emcc`, Android NDK, and KaiOS SDK are **not** installed). Everything below is saved in [docs/PHASE0_OPEN_QUESTIONS_AND_EXECUTION_PLAN.md](file:///home/antigravity/zaid-asim/Stormofkings/docs/PHASE0_OPEN_QUESTIONS_AND_EXECUTION_PLAN.md) and pushed to `origin/main`. I am **not** assuming answers to any of the decisions below before writing engine code.
+
+---
+
+## 1. Every Confirmed Issue, Bug & Contradiction
+
+### A. Structural & RAM Bugs (Will Break Immediately If Coded As-Drafted)
+1. **`RoomInstance` blows both RAM budgets:** `tiles[64*64]` (`16,384 B`) + `flow_dist[48*48]` (`2,304 B`) ≈ `18.7 KB/room`.
+   - `4` local rooms = **`74.8 KB`** → exceeds `SessionArena` (**`54 KB`**) before adding players, 20 named NPCs, generic villagers, Stalkers, mobs, traps, loot, or net buffers.
+   - `16` server rooms = **`299 KB`** → exceeds headless server (**`≤ 128 KB`**) by >2.3×.
+2. **Bridges (`z=0` under `z=1`) cannot exist in a single `TileCell` grid:** One `TileCell` per `(x, y)` stores only one layer, so it cannot represent both a floor below (`z=0`) and a bridge deck above (`z=1`) at the same tile.
+3. **One `flow_dist` cannot serve multiple distinct goals at once:** Stalker 1 (Hunter → noise/player), Stalker 2 (Trapper → 4 tiles ahead of facing), Stalker 3 (Lurker → Relic Vault), and Companions (→ downed player) all need different goal tiles simultaneously.
+4. **Missing per-room entity/object storage:** `RoomInstance` has no defined arrays yet for Stalkers, minor dungeon mobs, Gym bosses, dropped unbanked loot piles, Tovin's stun caltrops, torches/emitters, or tall props/pillars.
+5. **`TileCell.flags` is 100% full (8/8 bits used):** No bits remain for stair direction (N/S/E/W to stop oscillation), `water`, `forge`, `soup_pot`, `torch`, `tall_grass`, `doorway`, or `secret_hint`. (Needs a ROM material table keyed by `base_tile_id` or extra byte.)
+6. **`Actor` is `32 B` (good — 16 B left under `48 B`),** but still needs explicit fields for `tap_turn_ticks`, `combo_step`, `combo_queued`, `invuln_ticks`, `revive_target`, `revive_progress`, `dash_cooldown`, `owner_id`, `ai_state` / `stalker_kind`, `noise_cooldown`, and `hit_flash_ticks`.
+
+### B. Gameplay & Control Contradictions
+7. **NO Dash button in Dungeon controls:** [docs/01_GDD.md](file:///home/antigravity/zaid-asim/Stormofkings/docs/01_GDD.md) maps Dungeon buttons strictly to `A = Sword`, `B = Pickaxe`, `Start = Pause/Map` — no Dash! Yet Stalker `HUNT` is `10 ticks/tile` (faster than base walk `12 ticks/tile`) and relies on players using Dash.
+8. **`step_speed = 21` arrives in 13 ticks, not 12:** From `step_progress = 255`, `255 - 12×21 = 3` (arrives on tick 13). (`43` hits 0 on tick 6 ✓; `16` hits 0 on tick 16 ✓.) Fix: start at `252` (`12×21`) or change walk speed rule.
+9. **Hitbox phase mismatch:** GDD ticks `2/4/6 (12t)`, `2/4/7 (13t)`, `4/6/10 (20t)` map to slightly different active ranges (`42..127`, `39..118`, `51..128`), while [AGENTS.md](file:///home/antigravity/zaid-asim/Stormofkings/AGENTS.md) locks `anim_phase 48..144`.
+10. **4-Way split-screen vs 7-tile torch radius:** On Tier 1 split-screen (`160×120` = `10×7.5` tiles), the screen only shows `±5 × ±3.75` tiles — smaller than the 7-tile torch radius! On Tier 1 full-screen (`20×15`) and Tier 2/3 `16:9`, 7 tiles is smaller than the screen (need rule for outside-radius rendering).
+11. **Missing game specs:** Minor dungeon mobs (types/HP/damage/speed/AI/drops), Stalker hit invulnerability frames (4-Heart hit vs 6-Heart start = 2 touches kills you without i-frames!), player-vs-player collision in 1-tile tunnels, friendly fire, diagonal input handling, Gym Dodge Roll distance/i-frames/cooldown, Sword Hit 3 (`2-tile thrust` vs `3×3 spin`), economy prices, and endless Floor 4+ scaling formula.
+
+### C. C99 / DSP / Serialization Bugs
+12. `soft_clip_q15()` overflows `int16_t` at `x = 32767` (returns `32768` → wraps to `-32768`, speaker pop).
+13. `engine_fm_step()` has signed left-shift UB (`<< 9` / `<< 11` on negative `int32_t`).
+14. `engine_ks_step()` `ks_buf[256]` at `44,100 Hz` cannot play below `~172 Hz` (F3) — cuts off low harp/lute/bass notes (`E2–C3`).
+15. `svf_process()` cutoff `f_q12` depends on sample rate (`11/22/44.1/48 kHz`) — needs per-rate coefficients.
+16. `lfsr` uses unary minus on unsigned (`-(lfsr & 1u)`).
+17. `engine_step_frame()` `alpha` wraps `uint8_t` when `MAX_CATCHUP_TICKS` hits early.
+18. `room_rebuild_flow_field()` overflows on `64×64` rooms, ignores `elevation_z`/stairs, and fails `-Wconversion`.
+19. `__attribute__((packed))` appears in Docs 1, 3, and 4 — banned by [AGENTS.md](file:///home/antigravity/zaid-asim/Stormofkings/AGENTS.md); use explicit Little-Endian byte packers.
+20. **Cross-doc mismatches:** `RpakEntry` `16 B` (`02`) vs `24 B` (`04`); Tier 1 audio `8 ch` (`01/02`) vs `10 ch` (`03` v2.0); Sync Code `7A2F-91C` (`01`) vs `K7M2-9P4X` (`02`); `CRC32` vs `SHA-256`; single `save.bin` vs A/B `save_a.bin`/`save_b.bin`.
+21. **4-digit PIN security:** Only 10,000 combinations — needs server rate-limiting, salt/KDF, and TTL expiry.
+
+### D. Multiplayer Edge Cases
+22. Sleeping to advance the day when players are in different rooms.
+23. Companion cleanup if recruiting player forfeits/disconnects.
+24. Shared vs private Floor N dungeon instances.
+25. Dropped loot cleanup if all living players leave/faint before picking it up.
+26. Solo mid-dungeon quit/resume policy vs crash recovery.
+27. Host disconnect behavior (end session vs host migration).
+
+---
+
+## 2. How Visuals, Audio & Execution Should Actually Work
+
+### How Visuals Will Be Made (Without "AI Pixel Slop")
+The biggest real-world bottleneck in this project is authoring **multi-tier pixel art** across 4 resolutions + normal maps + portraits + 20 named villagers + generic villagers + 3 Stalkers + 5 bosses + 60 FPS animations. Three realistic paths:
+- **Path A (Fastest & cleanest for Tier 1):** Deterministic Python/C99 pixel-art generator scripts producing genuine `16×16` / `16×24` sprites strictly on the target grid, exact ≤16 hue-shifted palette colors, hard binary alpha, zero mixels, zero AA blur, modular layers (Body, Hair/Hat, Tool, Smear), compiled through `tools/rpak_packer`.
+- **Path B (Concept-assisted):** AI concept generation (`generate_image`) → Python nearest-neighbor grid-snap + hard 16-color quantization + manual/script cleanup → `tools/rpak_packer`. Better organic silhouettes, but needs manual cleanup so feet anchors and walk cycles don't drift.
+- **Path C (Hybrid / Artist later):** Build with crisp Path A assets matching final `.rpak` sizes/anchors now, and swap in hand-authored Aseprite PNGs later with zero C code changes.
+- **Recommended tier order:** Lock **Tier 1 (`16×16` / `16×24` 4bpp)** completely first before touching Tier 2 (`32×32`) or Tier 3 (`64×64` + normal maps).
+
+### How Audio & Music Will Be Made
+- Engine ships **0 KB** of WAV/MP3/OGG files.
+- AI composes the 4 long-form C99 pattern suites (`Village`, `Temple`, `Dungeon`, `Gym`) and SFX recipes directly in C tables.
+- A **dev-only CLI tool** renders offline `.wav` previews so you can *actually listen* and approve/adjust melodies, fades, indoor LPF sweeps, and Stalker tension layers before locking them.
+
+### Recommended Execution Order (Phased Vertical Slices)
+Each phase finishes with strict C99 (`-std=c99 -Wall -Wextra -Werror -pedantic -Wconversion -Wshadow`), ASan/UBSan tests, forbidden-symbol `grep` check, `sizeof()` RAM report, verbatim logs, and Git push:
+- **Phase 0 (Now):** Lock your answers to the questions below, patch spec bugs, add `.gitignore`, `Makefile`, and directory skeleton.
+- **Phase 1 — Pure C99 Core (zero OS deps):** `engine_types.h`, static arenas, `hal.h`, fixed `mod_flowfield.c` + LOS, grid movement + stairs + bridges + named/generic villager deterministic scheduler, combat/digging/Stalkers/companions/downed-revive-forfeit, and `mod_persist.c` (Little-Endian TLV A/B CRC32).
+- **Phase 2 — `.rpak` Pipeline, Tier 1 Art & Software Renderer:** `tools/rpak_packer`, palettes, modular Tier 1 art, map compiler (`assets_src/maps/` → ROM C arrays), `mod_assets.c` (64 KB LRU cache), `render_sw_4bpp.c` (3-pass, strict viewport clipping, Y-sort, 4-way split-screen, torch mask, HUD/dialogue), plus headless PNG framebuffer dump tests so we can visually inspect real rendered frames.
+- **Phase 3 — Procedural C99 Audio:** DSP core (fixed `soft_clip_q15`, safe FM/KS/SVF/LFSR), lock-free SPSC ring buffer, indoor LPF sweep, 4-stage fade + hysteresis, Stalker tension slew, 4 long-form suites + SFX + offline `.wav` review export.
+- **Phase 4 — Playable Builds:** `mod_input.c` + `hal_pc_sdl.c` (needs `libsdl2-dev`) and/or `hal_wasm.c` (needs Emscripten for browser/JioPhone preview).
+- **Phase 5 — Networking & Full Content:** `mod_net.c` (split-screen multiplexing, `SessionWorldState` vs `PlayerProfile`), `relic_server` (≤128 KB), UDP LAN + WS Relay + Sync Code API, all 5 Gym Guardians, full dungeon wing library, house customization & Soup Pavilion.
+- **Phase 6 — Extra Tiers & Platforms:** Tier 0 (Watch), Tier 2 (Android), Tier 3 (PC HD + normal maps + Schroeder reverb), Linux STB (`/dev/fb0`), KaiOS packaging.
+
+---
+
+## 3. Every Question I Need You to Answer (No Assumptions)
+
+Reply by number (or section) — full checklist is also in [docs/PHASE0_OPEN_QUESTIONS_AND_EXECUTION_PLAN.md](file:///home/antigravity/zaid-asim/Stormofkings/docs/PHASE0_OPEN_QUESTIONS_AND_EXECUTION_PLAN.md):
+
+**A. Identity & Scope**
+1. Official game title: `Project Relic`, `Storm of Kings`, or another name?
+2. v1.0 MVP slice: (A) Small Village + 1 Dungeon Floor + 2 Stalkers + 1 Companion + Audio, (B) Full Village + Temple + Gym + 4+ Floors, or (C) Core engine + tests first?
+3. Platform priority order (e.g., Headless tests → PC SDL2 / WASM browser → Linux STB → JioPhone → Android → Watch)?
+
+**B. Controls & Combat**
+4. **How do players Dash inside the Dungeon** (with only `D-Pad + A + B + Start`)? Double-tap direction, hold `Select`, context-smart `B` (Pickaxe when facing diggable wall, Dash otherwise), or rebalance walk/Stalker speeds?
+5. Sword Hit 3: always 2-tile thrust, always 3×3 spin, or depends on Sword tier?
+6. Diagonal keyboard input (WASD/Arrows): ignore, last-pressed axis wins, or alternate X/Y?
+7. Co-op player-vs-player collision in 1-tile tunnels: solid or pass-through?
+8. Friendly fire: off?
+9. Post-hit invulnerability frames + knockback after Stalker hit (e.g., 1.0–1.5 s)?
+10. Outside the 7-tile torch radius on Tier 1 full-screen & Tier 2/3 widescreen: pitch black, stone-framed vignette, or dimmed explored map memory?
+11. Minor dungeon mobs: which types (slime/scarab/ruin guard/bat?), HP, damage, speed, drops?
+12. Village Gym: keep all 5 Guardian names from `01_GDD.md`, starting with 1 boss first?
+
+**C. Generic Villagers & Village**
+13. Generic villager count/cap (fixed e.g. 8/12/16, or tier-scaled)?
+14. Interactivity: purely visual/ambient, or short 1-line text on `A` (no portrait, no talking blips)?
+15. Collision: soft pass-through/yield (never blocks doors/stairs) or solid on wide roads only?
+16. Locations: outdoor Village only, or also Soup Stall / Temple steps / Gym crowd?
+17. Appearances: fixed deterministic ROM roster or randomized daily?
+18. Can players enter named villagers' homes? In solo play, what sits on the other 3 cottage plots?
+
+**D. RAM & Architecture Fixes**
+19. `RoomInstance` RAM fix: approve (A) read-only ROM base maps + compact delta / typed room slots so Tier 1 stays `≤ 350 KB` and Server `≤ 128 KB`, or (B) raise `SessionArena`?
+20. Approve compact bridge/overhead overlay list per room for `z=0` under `z=1`?
+21. Approve sequential `flow_dist` rebuilds inside `FrameScratchArena` per unique goal?
+22. Exact walk `step_progress`: start at `252` (`12×21`, exact 12 ticks) or change `step_speed`?
+
+**E. Visuals, Maps & UI**
+23. Tier 1 art method: Path A (deterministic procedural pixel-art scripts), Path B (AI concept + snap/quantize/cleanup), or Path C (hand-authored Aseprite/PNGs later with Path A now)?
+24. Lock Tier 1 (`16×16`/`16×24`) completely before Tier 2/3?
+25. Map authoring format: ASCII/CSV/JSON compiled to C arrays, or Tiled (`.tmx`/`.tmj`)?
+26. Villager 32×32 static bust portraits now, or text-box-only first?
+27. Language/font: English ASCII `5×7` only for v1.0, or multi-script/Unicode?
+
+**F. Audio**
+28. Approve AI-composed C99 pattern scores + dev-only offline `.wav` review exports (0 KB shipped audio)?
+29. Approve expanding Karplus-Strong delay buffer / downsampling for low notes (`E2–C3`) on `44.1 kHz`?
+30. Optional paper-scroll text tick toggle: default OFF (silent text), toggleable?
+
+**G. Multiplayer & Persistence**
+31. Network rollout order: local split-screen → UDP LAN → WS Relay (`relic_server`) → Bluetooth?
+32. Relay & Sync Code hosting plan (self-hosted vs cloud)? Confirm 6-digit PIN + rate-limit/TTL + 8-char Sync Code (`K7M2-9P4X`)?
+33. Solo mid-dungeon quit/resume: save entrance/day only, or mid-dungeon snapshot?
+34. Multiplayer sleep/day advance: unanimous bed, host trigger, or 00:00 rollover only?
+35. Same shared Floor N dungeon instance for everyone on Day D (with `EXPIRING` rule)?
+
+**H. Multi-Agent Workflow & Tooling**
+36. How do you want to test/preview builds from this VM: (1) headless unit tests + PNG frame dumps + WAV previews, (2) WASM HTML5 build, and/or (3) SDL2 PC binary?
+37. Multi-agent Git flow: direct commits to `main` or feature branches + PRs?
+38. Transcript log rotation: keep one single `logs/chat_transcript.md` forever, or split per session (`logs/sessions/session_NNN.md`) so agents don't overload context later?
+39. `.gitignore` rules: ignore `build/`, `*.o`, temp `.wav`/`.png` previews (keep sources, specs, `assets_src/`, and logs in Git)?
+40. Approve installing `libsdl2-dev` (and/or `emscripten`) when we reach Phase 4?
+````
