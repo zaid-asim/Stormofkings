@@ -567,3 +567,947 @@ Saved [docs/01_GDD.md](file:///home/antigravity/zaid-asim/Stormofkings/docs/01_G
 ### Still Missing From Spec Suite
 `docs/02_ENGINE_SPEC.md`, `docs/03_SYNTH_SPEC.md`, and `docs/04_ART_AND_ANIM.md` — send them whenever ready (no stub files created).
 ````
+
+---
+
+## Session 001 — Turn 3 — 2026-12-29T17:07:49Z
+
+### USER (Verbatim)
+
+````text
+Here is the doc 2
+PROJECT RELIC — Bare-Metal Modular C99 Engine & Persistence Specification (docs/02_ENGINE_SPEC.md)
+Document Status: v1.0 — Technical Architecture Specification
+Language Standard: Strict ISO C99 (-std=c99 -Wall -Wextra -Werror, zero external core dependencies)
+Architectural Mandate: 100% Modular Subsystems | Crash-Safe Universal Persistence | Tiered Multi-Quality Rendering with 100% Crossplay Determinism
+1. The Prime Architectural Law: Complete Separation of Logic and Visuals
+To allow a high-end PC (64×64 HD pixel sprites, 16-frame fluid animations, real-time dynamic torch shadows, 144 Hz visual glide) to play live in the exact same dungeon with a JioPhone (16×16 4-bit sprites, flat palette lighting, kilobyte-scale RAM) and a Smartwatch (zoomed 7×7 viewport, minimal memory footprint), the engine enforces one unbreakable rule:
+> The Simulation Core (mod_sim) has ZERO knowledge of pixels, screen resolutions, sprite sizes, color formats, or animation frame counts.
+> 
+Every cross-device mismatch is eliminated by three mathematical abstractions:
+1.1 Logical World Units (Resolution Independence)
+All positions, hitboxes, ranges, and speeds inside the simulation use 8.8 Fixed-Point Logical Tile Units (int32_t or int16_t, zero floating-point math):
+ * 1 Logical Tile = 256 × 256 World Units (TILE_UNITS = 256).
+ * Every client translates logical units into its own native pixel resolution using a single bit-shift inside its renderer:
+   * Tier 0 / Tier 1 (16×16 sprites — Smartwatch, JioPhone, Weak TV/STB): pixel = world_unit >> 4 (divide by 16).
+   * Tier 2 (32×32 sprites — Android, Mid-Range TV): pixel = world_unit >> 3 (divide by 8).
+   * Tier 3 (64×64 HD sprites — PC, High-End Mobile): pixel = world_unit >> 2 (divide by 4).
+ * Result: A player standing at world_x = 1408 (Tile 5, halfway to Tile 6) is at the exact same physical place on every screen, regardless of whether that screen draws 16-pixel tiles or 64-pixel HD tiles.
+1.2 Normalized Animation Phases (0..255)
+The simulation never tells a renderer "draw frame 4 of the sword swing." Instead, every entity stores:
+ * uint16_t anim_id (e.g., ANIM_SWORD_COMBO_1, ANIM_PICKAXE_SWING, ANIM_WALK_EAST).
+ * uint8_t anim_phase (progress from 0 = start of animation to 255 = end of animation).
+Each client maps anim_phase to however many frames its local asset pack contains:
+// Executed strictly inside the client renderer — NEVER inside core gameplay logic
+uint8_t frame_index = (uint8_t)(((uint16_t)entity->anim_phase * asset->frame_count) >> 8);
+
+ * A Smartwatch asset pack with 4 frames renders frames 0..3.
+ * A JioPhone asset pack with 8 frames renders frames 0..7.
+ * A PC HD asset pack with 20 frames renders frames 0..19 with extra cape sway and metallic blade glints.
+ * Competitive Fairness: Combat hitboxes, hitstop triggers, and combo cancel windows are checked purely against anim_phase inside mod_sim (for example, sword damage activates strictly between phase 48 and phase 144). Every device has frame-identical timing.
+1.3 Semantic Asset IDs & Graceful Fallbacks
+No sprite file path ever crosses the network or enters a save file. Every visual object (hero body, tunic dye, sword tier, pickaxe tier, villager hair, wall tile, particle effect) is identified by a uint16_t semantic_id and uint8_t palette_id.
+ * When a PC player equips the Sun-Forged Relic Blade (ASSET_SWORD_RELIC), the PC renders an HD animated glowing sprite, while the connected JioPhone renders the exact same ASSET_SWORD_RELIC from its lightweight 4bpp sprite sheet.
+ * If a low-storage device does not have an optional cosmetic ID in its local pack, its asset table points to a built-in fallback_id (e.g., ASSET_SWORD_GOLD) so nothing ever renders invisible or crashes.
+2. Modular Subsystem Architecture (Zero Global State)
+Every feature in Project Relic lives inside an isolated C99 module. Modules never include each other's internal headers and never use mutable global variables. Instead, a single root struct EngineContext *ctx holds pointers to each module's public VTable (interface of function pointers) and state arena.
+This allows any module to be swapped at compile time—or even at runtime (such as switching from Software Renderer to OpenGL Renderer on PC, or swapping Wi-Fi UDP for Bluetooth RFCOMM).
+| Module | Directory | Responsibility | Dependencies |
+|---|---|---|---|
+| Core Simulation | src/core/ | Fixed 60 Hz world tick, grid movement, 3-hit combat, digging, 20 NPC schedules, companion AI, 3 Stalkers, flow-field BFS, multi-room pool. | Standard C99 headers (stdint.h, stddef.h, stdbool.h) ONLY. |
+| Persistence Engine | src/persist/ | Crash-safe A/B save slots, TLV chunk serialization, endian-safe binary encoding, CRC32 integrity, world snapshots, Sync Code packaging. | src/core/ types + hal_storage_* callbacks. |
+| Render Interface | src/gfx/ | Defines RendererVTable (begin_frame, draw_room_viewport, draw_ui, end_frame) + houses swappable backends (Tier 0, Tier 1 Software, Tier 2/3 Hardware). | Read-only snapshot of src/core/ + src/assets/. |
+| Tiered Asset Loader | src/assets/ | Parses .rpak tiered packs, maps semantic_id to local quality tier, streams active sprite frames into a fixed LRU RAM cache. | hal_storage_* callbacks. |
+| Procedural Synth | src/audio/ | Pure C99 DSP music & SFX engine (FM synthesis, Karplus-Strong strings, filtered noise, beat-synced Stalker layering). Scalable sample rate & channel count. | stdint.h ONLY + hal_audio_* ring buffer. |
+| Netcode Core | src/net/ | Transport-agnostic 12–32 byte packet framing, 4-player split-screen multiplexing, room delta sync, client interpolation. | src/core/ + NetTransportVTable. |
+| Input Hub | src/input/ | Maps keyboards, 4-player split keys, USB/BT controllers, TV remotes, JioPhone keypads, and smartwatch touch gestures into 16-bit virtual pads (uint16_t pad[4]). | hal_input_* callbacks. |
+| Platform HAL | src/hal/ | Thin ~150–250 line OS wrappers (hal_pc_sdl.c, hal_linux_fb.c, hal_wasm.c, hal_android.c, hal_watch.c). | Platform OS SDKs only. |
+Module VTable Pattern (Example: Swappable Renderer)
+typedef struct RendererVTable {
+    const char *backend_name;
+    uint8_t     quality_tier;  // 0 = Watch, 1 = 4bpp Software, 2 = Mid HW, 3 = PC HD
+
+    bool (*init)(void *backend_mem, size_t mem_size, const AssetManager *assets);
+    void (*shutdown)(void *backend_mem);
+
+    // Draws 1 to 4 viewports (split-screen or single screen) from read-only sim state
+    void (*render_frame)(
+        void *backend_mem,
+        const SimWorldView *world_view,
+        const Viewport *viewports,
+        uint8_t viewport_count,
+        uint8_t interp_alpha   // 0..255 sub-tick visual interpolation for 120/144 Hz screens
+    );
+} RendererVTable;
+
+3. Hardware Quality Tiers: Visual Scaling vs. RAM Discipline
+Each platform compiles with (or dynamically selects) the highest tier its hardware can sustain at a locked 60 FPS (or smooth 30 FPS fallback with 60 Hz internal simulation on extreme watch hardware):
+| Feature | Tier 0: Ultra-Lite (Smartwatch / Tiny Embedded) | Tier 1: Bare-Metal Classic (JioPhone / Weak TV / STB) | Tier 2: Enhanced 2D (Android / Mid-Range TV) | Tier 3: Master Edition (PC / Flagship Mobile) |
+|---|---|---|---|---|
+| Internal Resolution | 128×128 or 160×160 (Zoomed 7×7 tiles) | 320×240 RGB565 (4-way split = 160×120 each) | 640×360 or 960×540 (True 16:9 widescreen) | Native 1080p / 4K crisp pixel-perfect scaling |
+| Tile / Sprite Grid | 16×16 pixels | 16×16 pixels | 32×32 pixels | 64×64 ultra-detailed hand-crafted pixel art |
+| Color & Pixel Format | 4bpp indexed (16 colors/sprite) → RGB565 | 4bpp indexed (16 colors/sprite) → RGB565 | 8bpp indexed / RGBA8888 | RGBA8888 + optional Normal Maps for torchlight |
+| Animation Density | 4 keyframes per action | 6–8 keyframes + smear arcs | 10–12 keyframes + smear arcs | 16–24 keyframes + fluid cloth/hair/blade shimmer |
+| Lighting & Atmosphere | Time-of-day palette swap | Palette swap + palette-cycled water & torches | Additive alpha glow halos around torches & gems | Real-time 2D raycast shadows, volumetric temple light beams, rain/dust particles |
+| Max Active Particles | 16 | 64 | 256 | 1,024+ |
+| Procedural Synth | 4 channels @ 11,025 Hz | 8 channels @ 22,050 Hz | 12 channels @ 44,100 Hz | 16 channels @ 44,100 Hz + stereo reverb DSP |
+| Total RAM Footprint | ~180 KB | ~310 KB | ~8–16 MB | ~32–64 MB |
+Why High-End PCs Gain Zero Unfair Camera Advantage
+Even on a wide 16:9 PC monitor, dungeon fog-of-war / torch visibility radius and Stalker line-of-sight are governed strictly by the logical tile radius (e.g., 7 tiles around the player in dark vaults). A PC player gets richer pixels, smoother shadows, and crisp UI framing—never free x-ray vision into rooms a JioPhone player cannot see.
+4. Zero-Fragmentation Memory Architecture (Static Arenas)
+Dynamic heap allocation (malloc / free) during gameplay causes memory fragmentation, GC stalls (in WebAssembly), and sudden out-of-memory crashes on low-RAM devices. Project Relic allocates memory exactly once at startup and partitions it into four deterministic linear arenas:
+| Arena Name | Lifetime | Contents | Tier 1 Budget |
+|---|---|---|---|
+| PermanentArena | Boot → Shutdown | Core EngineContext, VTables, ROM lookup tables (sine LUT, tile hardness table, 20 NPC schedules, Stalker rules). | 32 KB |
+| SessionArena | World Load → Disconnect | SessionWorldState, 20 NpcRuntime slots, up to 16 PlayerState slots, RoomInstance active_rooms[4], BFS dist_map buffers, netcode ring buffers. | 54 KB |
+| MediaArena | Tier-Dependent | Software framebuffer (150 KB on Tier 1), on-demand 4bpp sprite LRU cache (64 KB), palette banks (2 KB), audio synth buffers (32 KB). | 248 KB |
+| FrameScratchArena | Reset every 16.6 ms | Temporary Y-sort index list, BFS ring buffer queue, packet scratch encoder. Reset by setting scratch.offset = 0 in 1 CPU cycle. | 16 KB |
+ * Tier 1 Total Verified Footprint: 350 KB (fits entirely inside modern CPU L2 cache on PC/Android and runs effortlessly inside KaiOS/STB memory ceilings).
+ * Dedicated Headless Server Mode: Omits MediaArena completely—running a full 16-player, 16-room authoritative server in under 128 KB of RAM.
+5. Core C99 Data Structures & Fixed-Timestep Loop
+5.1 Fixed-Timestep Simulation Loop (Decoupled from Refresh Rate)
+Whether a smartwatch renders at 30 Hz, a JioPhone/TV at 60 Hz, or a gaming monitor at 144 Hz, mod_sim always advances in exact 1/60th second (16,666 µs) ticks:
+#define SIM_TICK_US 16666U
+#define MAX_CATCHUP_TICKS 4U
+
+void engine_step_frame(EngineContext *ctx, uint32_t dt_us) {
+    if (dt_us > 100000U) dt_us = 100000U; // Clamp huge OS pause spikes
+    ctx->accumulator_us += dt_us;
+
+    uint32_t ticks = 0;
+    while (ctx->accumulator_us >= SIM_TICK_US && ticks < MAX_CATCHUP_TICKS) {
+        input_poll_all(ctx);
+        net_process_incoming(ctx);
+        sim_tick_60hz(ctx);           // Advances movement, combat, AI, clock by exactly 1 tick
+        net_send_outgoing(ctx);       // Sends at 20 Hz (every 3rd sim tick)
+        ctx->accumulator_us -= SIM_TICK_US;
+        ticks++;
+    }
+
+    // Visual interpolation factor 0..255 for ultra-smooth 120/144 Hz monitors
+    uint8_t alpha = (uint8_t)((ctx->accumulator_us * 255U) / SIM_TICK_US);
+    ctx->renderer->render_frame(ctx->render_mem, &ctx->sim_view, ctx->viewports, ctx->local_players, alpha);
+}
+
+5.2 Core Simulation Structs (Cache-Aligned & Compact)
+// 4 bytes per tile: 48x48 room = 9,216 bytes (9 KB total!)
+typedef struct {
+    uint16_t base_tile_id;    // Visual & material identity (grass, temple floor, basalt)
+    uint8_t  flags;           // bit 0-1: elevation z (0..3), bit 2: solid, bit 3: diggable,
+                              // bit 4: stairs_up, bit 5: stairs_down, bit 6: chest, bit 7: dug_open
+    uint8_t  hp_and_variant;  // bits 0-3: remaining pickaxe hits, bits 4-7: visual crack/decor variant
+} TileCell;
+
+// Unified Actor struct (Players, 20 Villagers, Stalkers, Mobs, Gym Guardians) — 48 bytes
+typedef struct {
+    uint16_t entity_id;
+    uint8_t  kind;            // ACTOR_PLAYER, ACTOR_NPC, ACTOR_STALKER, ACTOR_MOB, ACTOR_BOSS
+    uint8_t  room_id;         // Which active RoomInstance this actor inhabits
+    uint8_t  elevation_z;     // 0..3
+    uint8_t  facing_dir;      // 0=N, 1=E, 2=S, 3=W
+
+    int16_t  tile_x, tile_y;          // Authoritative grid tile
+    int16_t  prev_tile_x, prev_tile_y;// Previous tile for 60 FPS smooth slide
+    uint8_t  step_progress;           // 0..255 sub-tile glide (0=arrived, 255=just started)
+    uint8_t  step_speed;              // Units added per 60 Hz tick (21 = 12 frames/tile)
+    uint8_t  buffered_dir;            // 4-frame input buffer for crisp Pokemon-style turns
+
+    uint16_t anim_id;                 // Semantic animation ID (renderer maps to tier frames)
+    uint8_t  anim_phase;              // 0..255 normalized progress
+    uint8_t  hitstop_ticks;           // Freezes actor for 3-4 ticks on heavy impact
+
+    uint16_t sprite_asset_id;         // Semantic base sprite
+    uint16_t tool_asset_id;           // Active sword or pickaxe overlay ID
+    uint8_t  palette_id;              // Outfit / tunic color swap
+    uint8_t  hp, max_hp;
+    uint8_t  state;                   // IDLE, WALK, COMBO_1/2/3, DIG, DOWNED, REVIVING, FAINTED
+    uint16_t state_timer;             // Tracks 5-second forfeit timer (300 ticks), stun, etc.
+} Actor;
+
+// Active Room Instance (Up to 4 simultaneously on local devices; 16 on servers)
+typedef struct {
+    uint8_t  room_id;
+    uint8_t  template_id;             // Hand-crafted temple/village map ID in ROM
+    uint16_t day_stamp;               // Day N when this instance was generated/refilled
+    uint8_t  instance_flags;          // bit 0: active, bit 1: expiring_midnight, bit 2: is_dungeon
+    uint8_t  width, height;           // Max 64x64 (Village) or 48x48 (Dungeon Floor)
+    TileCell tiles[64 * 64];          // Live mutable tiles (digging modifies flags/hp directly)
+    uint8_t  flow_dist[48 * 48];      // Shared BFS distance field for Stalkers & Companions
+    uint8_t  flow_dirty;              // Set to 1 whenever a wall breaks or target moves tile
+} RoomInstance;
+
+6. Multi-Room Simulation, 4-Way Split-Screen & Rendering Pipeline
+6.1 Simultaneous Multi-Scene Execution
+Because EngineContext maintains an Active Room Pool (RoomInstance active_rooms[4] on local split-screen devices), four local friends sharing one PC or TV can simultaneously inhabit four completely different scenes:
+ * Viewport 0 (Top-Left): Player 1 in Room 0 (Village Overworld).
+ * Viewport 1 (Top-Right): Player 2 in Room 1 (Ancient Temple Interior).
+ * Viewport 2 (Bottom-Left): Player 3 in Room 2 (Dungeon Floor 1).
+ * Viewport 3 (Bottom-Right): Player 4 in Room 3 (Village Gym Boss Arena).
+Each Viewport binds directly to (player_id, screen_rect, camera_x, camera_y, shake_x, shake_y). When a player walks through a door or climbs down temple stairs, the engine checks if another player already has that destination room_id loaded in the pool; if yes, it joins them instantaneously; if no, it allocates a free slot and loads the room from ROM + any active multiplayer tile deltas.
+6.2 Viewport-Clipped 3-Pass Rendering & Y-Sorting
+Regardless of whether the device runs the Tier 1 Software Blitter (src/gfx/render_sw_4bpp.c) or the Tier 3 Hardware GPU Renderer (src/gfx/render_hw_hd.c), every viewport draws in three strict depth passes clipped to its screen_rect:
+ * Pass 1 — Ground & Elevation Walls: Iterates only over the visible tile rectangle (cam_tile_x .. cam_tile_x + vis_w, cam_tile_y .. cam_tile_y + vis_h) to draw floor tiles, animated palette-cycled water, stair treads, and cliff faces. Zero off-screen tiles are ever touched.
+ * Pass 2 — Y-Sorted Entities & Tall Architecture: Collects all visible actors (players, villagers, Stalkers, mobs, chests) plus tall architectural props (temple pillars, trees, doorways) in the current room into FrameScratchArena, and sorts them using Insertion Sort (near-O(N) because entity order barely changes frame-to-frame!) by:
+   uint32_t sort_key = ((uint32_t)obj.elevation_z << 16) | (uint16_t)obj.world_y;
+
+   Draws soft drop shadows first, then base character body, then animated hair/hat overlay, then directional Sword/Pickaxe overlay and smear arc.
+ * Pass 3 — Overhead Canopy, Lighting & Per-Viewport HUD: Draws upper roof eaves, overhead bridges, dynamic darkness/torch light (palette darkening on Tier 1; real-time raycast shadow mask on Tier 3), and crisp compact Hearts + Active Soup Icon + Minimap Ping inside each player's corner.
+6.3 Fast Tier 1 Software Blitter (Zero-Cost 4-Way Split-Screen)
+On Tier 1 hardware (JioPhone, Linux /dev/fb0 Set-Top Boxes), sprites are stored as packed 4bpp (2 pixels per byte). Unpacking a byte draws two RGB565 pixels directly into the 150 KB framebuffer:
+// Inner loop of Tier 1 4bpp sprite blitter (color index 0 = transparent)
+uint8_t packed = src_row[x >> 1];
+uint8_t idx = (x & 1) ? (packed & 0x0F) : (packed >> 4);
+if (idx != 0) {
+    dst_row[x] = active_palette_rgb565[idx];
+}
+
+Because 4-way split-screen splits 320×240 into four 160×120 viewports, total pixel writes per frame stay locked at 76,800 pixels whether 1 player or 4 players are playing.
+7. Tiered Virtual Asset Pack Format (.rpak) & On-Demand Streaming
+To keep storage tiny on smartwatches/JioPhones while delivering rich HD art on PC/Android, all visual assets compile into a clean binary container: assets_tierX.rpak.
+7.1 .rpak Binary Layout
+ * Header (32 bytes): Magic bytes ("RPAK"), format_version, quality_tier (0..3), tile_px_size (16/32/64), asset_count, palette_count, crc32.
+ * Asset Directory (16 bytes per entry): Sorted by semantic_id for O(log N) binary search. Stores data_offset, compressed_size, frame_count, width_px, height_px, pixel_format (4bpp, 8bpp, RGBA), and fallback_id.
+ * Payload Blob: RLE or LZ4-compressed sprite/tile sheets + RGB565/RGBA8888 palette tables.
+7.2 On-Demand Frame Streaming (GBA VRAM Model)
+A hero or villager can have 60 to 120 animation frames stored inside .rpak without wasting RAM:
+ * mod_assets maintains a fixed LRU Sprite Slot Cache inside MediaArena (e.g., 64 KB on Tier 1 = ~512 cached 16×16 4bpp frames).
+ * When render_frame() requests (semantic_id, frame_index):
+   * Cache Hit: Returns direct pointer in O(1) via tiny open-addressed hash table.
+   * Cache Miss: Streams and decompresses ONLY that single frame from .rpak into the least-recently-used cache slot.
+ * Result: Unlimited visual richness and smooth 60 FPS animation counts on disk/flash while active RAM never exceeds the strict tier ceiling.
+8. Universal Persistence Engine (mod_persist)
+Every meaningful state in the game—personal progress, house layouts, villager friendships, world unlocks, and even mid-day hosted session states—is persistently stored through a single, rock-solid modular serializer.
+8.1 Three Rules of Bulletproof Persistence
+ * Endian-Safe Explicit Serialization: ARM chips (smartwatches, JioPhones, Android) and x86_64 chips (PCs) can differ in struct padding or endianness. mod_persist never dumps raw C structs with fwrite(&struct, sizeof(struct)). Every field is packed explicitly in Little-Endian via write_u16_le() / write_u32_le() helpers—making a save.bin generated on a Windows PC 100% byte-identical and loadable on a JioPhone or Linux TV.
+ * Modular TLV (Tag-Length-Value) Chunks: Every persistent file is a stream of self-describing chunks:
+   typedef struct {
+    uint32_t chunk_tag;      // e.g. 'PROF', 'GEAR', 'HOUS', 'NPCS', 'WRLD', 'DUNG'
+    uint16_t chunk_version;  // Independent schema version per subsystem
+    uint16_t payload_bytes;  // Exact byte length (allows older/newer builds to skip unknown chunks!)
+} PersistChunkHeader;
+
+   If v1.2 adds a new PET or BADGE module, older saves load smoothly with defaults for the new chunk, and older clients safely skip unknown chunks without crashing.
+ * Crash-Safe Double-Buffered A/B Saves + CRC32:
+   * Storage maintains two alternating slots: save_a.bin and save_b.bin (each containing a monotonically increasing uint32_t generation_id and trailing uint32_t crc32).
+   * On save, the engine writes exclusively to the older slot, flushes to disk/storage, and verifies the CRC32.
+   * On boot, the engine checks both slots and loads the highest valid generation_id. Even if power is yanked mid-save on a set-top box or a JioPhone battery dies, zero save corruption is possible.
+8.2 What Gets Persisted (Two Clean Files)
+| File | Size | Contents (TLV Chunks) | When Saved |
+|---|---|---|---|
+| player_save.bin (Per Player) | ~2.5 – 4 KB | PROF (name, UUID, max hearts, gems, synced timestamp), GEAR (unlocked swords, pickaxes, armors, cosmetics, equipped loadout), HOUS (16×12 furniture grid, wallpaper/floor IDs, relic pedestals), NPCS (friendship levels & dialogue bitflags for all 20 villagers), GYMS (Guardian ranks & best times). | Automatically on sleeping at home, leaving a shop/house, completing a Gym fight, or exiting to menu. |
+| world_state.bin (Solo / Self-Hosted Session) | ~4 – 12 KB | WRLD (day number, world_minute, unlocked bridges/temple gates, village milestones), NPCR (current room, coordinates, and dungeon assignment of all 20 NPCs), DUNG (RLE-compressed bitmask of dug tiles and opened chests for active dungeon instances if a host pauses or reboots a dedicated server mid-day). | Periodically every 60 seconds on hosts/servers, on day rollover, and on graceful shutdown. |
+8.3 Cross-Device Sync Code Protocol
+To move a player's player_save.bin seamlessly between PC, Android, TV, and JioPhone:
+ * Upload: Client computes SHA-256 / CRC32 of player_save.bin, encrypts the 3 KB payload with a key derived from the player's chosen 4–6 digit PIN, and uploads it to the lightweight Sync Relay. Server returns an 8-character Sync Code (e.g., K7M2-9P4X).
+ * Download & Conflict Resolution: Target device enters Sync Code + PIN, fetches the 3 KB blob in under 1 second on 2G, decrypts, validates CRC32, and compares generation_id against the local save—prompting the player to keep Local or Cloud if both changed offline.
+9. Core Algorithms: Zero-Lag AI & Pathfinding
+9.1 Fast BFS Flow-Field (dist_map) for Destructible Dungeons
+Whenever a player breaks a wall or steps onto a new tile, the active room refreshes its 2,304-byte flow_dist[48 * 48] grid inside FrameScratchArena:
+void room_rebuild_flow_field(RoomInstance *room, int16_t goal_x, int16_t goal_y, uint16_t *scratch_queue) {
+    memset(room->flow_dist, 0xFF, sizeof(room->flow_dist)); // 0xFF = unreachable
+    uint16_t head = 0, tail = 0;
+
+    uint16_t start_idx = (uint16_t)(goal_y * room->width + goal_x);
+    room->flow_dist[start_idx] = 0;
+    scratch_queue[tail++] = start_idx;
+
+    static const int8_t dx[4] = { 0, 1, 0, -1 };
+    static const int8_t dy[4] = { -1, 0, 1, 0 };
+
+    while (head < tail) {
+        uint16_t curr = scratch_queue[head++];
+        uint8_t next_dist = room->flow_dist[curr] + 1;
+        if (next_dist == 0xFF) continue;
+
+        int16_t cx = curr % room->width;
+        int16_t cy = curr / room->width;
+
+        for (int d = 0; d < 4; d++) {
+            int16_t nx = cx + dx[d], ny = cy + dy[d];
+            if (nx < 0 || ny < 0 || nx >= room->width || ny >= room->height) continue;
+            uint16_t nidx = (uint16_t)(ny * room->width + nx);
+            if (room->flow_dist[nidx] != 0xFF) continue;
+
+            // Walkable if not solid OR if already dug open by a pickaxe
+            uint8_t flags = room->tiles[nidx].flags;
+            if (!(flags & TILE_FLAG_SOLID) || (flags & TILE_FLAG_DUG_OPEN)) {
+                room->flow_dist[nidx] = next_dist;
+                scratch_queue[tail++] = nidx;
+            }
+        }
+    }
+    room->flow_dirty = 0;
+}
+
+ * Performance: Runs in less than 0.15 ms even on low-clock ARM chips. All 3 Stalkers and all reviving villagers share this single map simultaneously.
+9.2 Integer Line-of-Sight Raycast (Stalker Vision)
+Stalkers test vision across the tile grid using pure integer Bresenham's Line Algorithm (capped at 7 tiles). Any tile with TILE_FLAG_SOLID and without TILE_FLAG_DUG_OPEN (or on a higher elevation z) immediately breaks Line-of-Sight—making pillars, corners, and half-dug alcoves rock-solid stealth cover.
+10. Platform HAL (hal.h) & Pluggable Networking Transports
+Everything platform-specific is isolated behind src/hal/hal.h. The game core never sees Win32, Linux syscalls, Android JNI, or KaiOS Web APIs.
+10.1 The Complete hal.h Contract
+#ifndef RELIC_HAL_H
+#define RELIC_HAL_H
+
+#include <stdint.h>
+#include <stddef.h>
+#include <stdbool.h>
+
+// Virtual 16-bit Controller Bitmask (identical across every device)
+#define BTN_UP     (1U << 0)
+#define BTN_DOWN   (1U << 1)
+#define BTN_LEFT   (1U << 2)
+#define BTN_RIGHT  (1U << 3)
+#define BTN_A      (1U << 4) // Sword / Interact / Confirm
+#define BTN_B      (1U << 5) // Pickaxe / Dash / Back
+#define BTN_START  (1U << 6) // Menu / Map
+#define BTN_SELECT (1U << 7) // Quick Ping / Switch Mode
+
+// Transport-Agnostic Network Interface (LAN UDP, Bluetooth, WebSocket Relay)
+typedef struct NetTransportVTable {
+    const char *name; // "UDP_LAN", "BT_RFCOMM", "WS_RELAY"
+    bool (*open)(void *t_ctx, const char *endpoint, bool is_host);
+    void (*close)(void *t_ctx);
+    int  (*send_packet)(void *t_ctx, uint8_t peer_id, const uint8_t *data, uint16_t len);
+    int  (*recv_packet)(void *t_ctx, uint8_t *out_peer_id, uint8_t *buf, uint16_t max_len);
+} NetTransportVTable;
+
+// Core OS & Hardware Callbacks
+uint32_t hal_time_us(void);                                     // Monotonic microsecond clock
+void     hal_sleep_us(uint32_t us);                             // Frame pacing
+void*    hal_alloc_block(size_t bytes);                         // Called ONCE at startup
+void     hal_free_block(void *ptr);                             // Called ONCE at shutdown
+uint8_t  hal_poll_inputs(uint16_t out_pads[4]);                 // Returns active local players (1..4)
+
+// Storage Callbacks (Filesystem on PC/Linux, IndexedDB on KaiOS/WASM)
+bool     hal_storage_read(const char *slot_name, uint8_t *buf, size_t max_len, size_t *out_len);
+bool     hal_storage_write_atomic(const char *slot_name, const uint8_t *buf, size_t len);
+
+// Audio Callback (Pulls signed 16-bit PCM samples generated by src/audio/)
+typedef void (*HalAudioCallback)(int16_t *pcm_out, uint32_t sample_frames, void *user_ctx);
+bool     hal_audio_init(uint32_t sample_rate, uint8_t channels, HalAudioCallback cb, void *user_ctx);
+
+#endif
+
+10.2 Target Build Matrix (Makefile Targets)
+| Build Command | HAL Wrapper | Default Renderer | Default Transports | Output Binary |
+|---|---|---|---|---|
+| make pc | hal_pc_sdl.c | Tier 3 HW (SDL2/OpenGL) + Tier 1 Toggle | UDP LAN + BT + WebSocket Relay | Native .exe / ELF |
+| make stb | hal_linux_fb.c | Tier 1 Bare-Metal 4bpp (/dev/fb0) | UDP LAN + BT + WebSocket Relay | Static ARM/x86 Linux Binary |
+| make wasm | hal_wasm.c | Tier 1 4bpp Canvas (Emscripten) | WebSocket Relay (+ Privileged KaiOS BT) | .wasm + minimal .html |
+| make android | hal_android.c | Tier 2/3 OpenGL ES 2.0/3.0 | UDP LAN + Android BT + WS Relay | Native .so inside lightweight APK |
+| make watch | hal_watch.c | Tier 0 Zoomed 7×7 4bpp | BLE GATT + Companion Relay | Ultra-tiny Native Watch Binary |
+| make server | hal_headless.c | None (Headless) | UDP + WebSocket Relay Host | Less than 128 KB Dedicated Server |
+
+
+Here is the doc 3
+
+PROJECT RELIC — Procedural C99 Synthesizer, Musical Continuity & Spatial Audio Specification (docs/03_SYNTH_SPEC.md)
+Document Status: v2.0 — Standalone Master Audio Specification
+Language Standard: Strict ISO C99 (-std=c99, zero external audio libraries)
+Audio Mandate: 100% Real-Time Code Synthesis | 0 KB of WAV, MP3, or OGG Files | Zero Dynamic Allocations | Seamless Organic Fading & Zero Abrupt Track Cuts
+1. Core Audio Philosophy & Modular Architecture (mod_audio)
+1.1 The Four Audio Laws
+ * True Instrumental Expression From Pure Math: Classic retro games sounded harsh because they relied on unfiltered square waves with instant on/off gates. Project Relic generates warm, breathing instruments—acoustic harps, medieval lutes, hollow flutes, bronze temple bells, cello basslines, and war drums—strictly through fixed-point C99 DSP equations (FM Synthesis, Karplus-Strong physical string modeling, State-Variable Filters, and exponential ADSR envelopes).
+ * Organic Continuity (Zero Jarring Music Cuts): Music must never snap abruptly when a player walks through a doorway, crosses a bridge, or steps into a shop. Local interior transitions (e.g., Village Overworld to Player House or Soup Pavilion) keep the exact same song playing continuously while smoothly sweeping a warm acoustic low-pass filter to simulate wooden walls. Major world transitions (e.g., Village to Endless Dungeon) always execute a slow logarithmic fade-out → brief environmental breath → gentle musical entrance.
+ * Clean, Classic Zelda Text & UI Audio: Dialogue boxes print quietly over the living music and river soundscape—zero repetitive or robotic speech chatter. Only soft, tactile UI confirms (a muted harp pluck or gentle woodblock tap) mark page turns and menu choices.
+ * Zero-Click, Lock-Free Determinism: All audio memory is statically allocated once inside MediaArena. Every gain change, pan shift, and filter cutoff sweeps per-sample (de-zippering) so the speaker never clicks, pops, or clips on any hardware from a ₹1,500 JioPhone to a studio PC setup.
+1.2 Lock-Free Simulation-to-Audio Pipeline
+Audio hardware pulls PCM blocks on a real-time high-priority thread (hal_audio_init). Blocking on mutexes or calling malloc() inside that callback causes audible crackles. mod_sim (running at 60 Hz) communicates with mod_audio exclusively through a lock-free Single-Producer Single-Consumer (SPSC) Ring Buffer (AudioCmd queue[128] = 1,024 bytes):
+typedef enum {
+    AUD_CMD_NONE = 0,
+    AUD_CMD_SET_MAJOR_ZONE,     // Village, Temple, Dungeon, Gym (triggers organic fade pipeline)
+    AUD_CMD_SET_ACOUSTIC_SPACE, // Outdoor, Wooden Interior, Stone Chamber (smooth filter slew)
+    AUD_CMD_SET_TIME_PHASE,     // Morning, Afternoon, Dusk, Night (gradual arrangement drift)
+    AUD_CMD_SET_TENSION,        // 0..255 continuous Stalker/Boss tension target
+    AUD_CMD_UPDATE_AMBIENCE,    // Spatial emitter distance & pan updates (sent at 6 Hz)
+    AUD_CMD_PLAY_SFX,           // Trigger material-aware combat, digging, or pickup SFX
+    AUD_CMD_UI_FEEDBACK,        // Clean menu confirm, cancel, or companion alert chime
+    AUD_CMD_TRIGGER_FANFARE     // Rare relic chest sting (ducks music gently, never stops it)
+} AudioCmdType;
+
+// Exact 8-byte lock-free command packet
+typedef struct {
+    uint8_t  cmd_type;   // AudioCmdType
+    uint8_t  id;         // Song ID, SFX ID, Space ID, or Ambience Emitter ID
+    uint8_t  param_a;    // Intensity / target level (0..255) or tile material enum
+    uint8_t  param_b;    // Stereo pan (0=Hard L, 128=Center, 255=Hard R) or pitch offset
+    uint16_t extra;      // Combo count, viewport bitmask, or fade duration in ms
+    uint16_t reserved;
+} AudioCmd;
+
+1.3 Hardware Tier Scaling Matrix
+The exact same C99 song data, instrument patch tables, and transition state machine run on every device. Only sample rate, channel polyphony, and reverb complexity scale to protect low-end CPUs and RAM budgets:
+| Capability | Tier 0: Ultra-Lite (Smartwatch) | Tier 1: Bare-Metal Classic (JioPhone / Weak TV / STB) | Tier 2: Enhanced 2D (Android / Mid-Range TV) | Tier 3: Master Edition (PC / Flagship Mobile) |
+|---|---|---|---|---|
+| Sample Rate & Output | 11,025 Hz Mono | 22,050 Hz Mono or Stereo | 44,100 Hz Stereo | 44,100 Hz or 48,000 Hz Stereo |
+| Audio Block Size | 256 samples (23.2 ms) | 512 samples (23.2 ms) | 512 samples (11.6 ms) | 512 samples (10.6 ms) |
+| Channel Allocation | 6 (4 Music + 1 SFX + 1 Amb) | 10 (6 Music + 2 SFX + 2 Amb) | 16 (10 Music + 4 SFX + 2 Amb) | 24 (12 Music + 6 SFX + 6 Amb) |
+| Spatial & Reverb FX | Soft saturator only | Soft saturator + 1-tap echo | Stereo pan + 2-tap temple delay | Full Schroeder Hall Reverb (4 Comb + 2 Allpass) |
+| Indoor Wall Filter | Single-pole 6 dB/oct LP | 12 dB/oct SVF Low-Pass | Stereo 12 dB/oct SVF Low-Pass | Stereo SVF + early room reflection |
+| Total Audio RAM | ~13 KB | ~30 KB | ~92 KB | ~248 KB |
+2. Fixed-Point DSP Foundation & Core Math
+To guarantee deterministic speed across ARM microcontrollers, WebAssembly (KaiOS), and x86_64 PCs without floating-point stalls, the entire audio kernel runs in strict integer arithmetic.
+2.1 Number Formats & Shared ROM Lookup Tables
+ * Audio Samples (Q15): Signed 16-bit integers (-32768 to +32767). Internal mixing buses accumulate in 32-bit signed integers (int32_t) to provide 16 bits of headroom before soft-clipping, eliminating digital distortion.
+ * Phase Accumulators (Q0.32): Every oscillator tracks wave position with an unsigned 32-bit integer uint32_t phase. Adding phase_inc wraps automatically at 2^32 with zero branch or modulo instructions:
+   * Exact pitch increment formula: phase_inc = (uint32_t)(((uint64_t)freq_hz << 32) / sample_rate)
+   * Precomputed in ROM as const uint32_t midi_inc_lut[128] (512 bytes) for every MIDI note 0..127 so note triggers cost a single array lookup.
+ * Linearly Interpolated Sine Table (sin_lut[256] = 512 bytes): Instead of raw table truncation (which adds metallic quantization hiss), Tier 1–3 linearly interpolate between sin_lut[idx] and sin_lut[(idx + 1) & 255] using the next 8 bits of phase:
+   static inline int16_t lut_sin_interp(uint32_t phase) {
+    uint8_t idx  = (uint8_t)(phase >> 24);
+    uint8_t frac = (uint8_t)(phase >> 16);
+    int32_t a = sin_lut[idx];
+    int32_t b = sin_lut[(uint8_t)(idx + 1)];
+    return (int16_t)(a + (((b - a) * frac) >> 8));
+}
+
+ * Logarithmic Perceptual Fade Curve (vol_lut[256] = 512 bytes): Human ears perceive volume logarithmically—a linear fade from 255 down to 0 sounds loud until the last 15%, then drops off a cliff. Every fade-in, fade-out, ambience distance falloff, and ducking ramp indexes vol_lut[level] (mapping 0..255 to a smooth -60 dB to 0 dB Q15 multiplier 0..32767).
+2.2 Per-Sample Parameter De-Zippering (Zero Clicks)
+Whenever a fade target, indoor filter cutoff, or stereo pan changes, the DSP never jumps immediately to the new value. Instead, a 1-line integer slewing filter smoothly glides current toward target every sample (or every 8 samples):
+// Smoothly moves cur_q16 toward target_q16 without clicks; shift controls speed (e.g., 7..12)
+static inline int32_t slew_param(int32_t cur_q16, int32_t target_q16, uint8_t shift) {
+    int32_t diff = target_q16 - cur_q16;
+    if (diff == 0) return cur_q16;
+    int32_t step = diff >> shift;
+    if (step == 0) step = (diff > 0) ? 1 : -1; // Prevents stalled asymptotic tails
+    return cur_q16 + step;
+}
+
+2.3 Universal 4-Stage Exponential ADSR Envelope
+Natural instruments decay exponentially, not in straight lines. Each active channel updates a compact 16-byte AdsrState (ticked at control rate, once every 16 samples, to cut CPU cost by 16× while maintaining silky transitions):
+typedef enum { ENV_OFF, ENV_ATTACK, ENV_DECAY, ENV_SUSTAIN, ENV_RELEASE } EnvStage;
+
+typedef struct {
+    uint8_t  stage;
+    int32_t  level_q15;      // Current amplitude 0..32767
+    int32_t  attack_rate;    // Linear rise per control tick
+    int32_t  decay_coeff;    // Exponential decay shift/multiplier toward sustain
+    int32_t  sustain_q15;    // Target sustain level 0..32767
+    int32_t  release_coeff;  // Exponential fade to 0 on note-off
+} AdsrState;
+
+static inline int16_t adsr_tick(AdsrState *e) {
+    switch (e->stage) {
+        case ENV_ATTACK:
+            e->level_q15 += e->attack_rate;
+            if (e->level_q15 >= 32767) {
+                e->level_q15 = 32767;
+                e->stage = ENV_DECAY;
+            }
+            break;
+        case ENV_DECAY:
+            e->level_q15 -= ((e->level_q15 - e->sustain_q15) * e->decay_coeff) >> 12;
+            if (e->level_q15 <= e->sustain_q15 + 8) {
+                e->level_q15 = e->sustain_q15;
+                e->stage = ENV_SUSTAIN;
+            }
+            break;
+        case ENV_SUSTAIN:
+            break;
+        case ENV_RELEASE:
+            e->level_q15 -= (e->level_q15 * e->release_coeff) >> 12;
+            if (e->level_q15 <= 4) {
+                e->level_q15 = 0;
+                e->stage = ENV_OFF;
+            }
+            break;
+        default:
+            return 0;
+    }
+    return (int16_t)e->level_q15;
+}
+
+2.4 Fixed-Point Chamberlin State-Variable Filter (SVF)
+A single 12-byte filter struct yields simultaneous Low-Pass (lp), Band-Pass (bp), and High-Pass (hp) outputs in 6 integer operations—powering the indoor wall muffler, warm cello pads, river shore waves, and percussion shaping:
+typedef struct {
+    int32_t lp, bp;     // Filter state integrators (Q15)
+    int32_t f_q12;      // Cutoff coefficient (clamped 8..3400 for guaranteed stability)
+    int32_t q_q12;      // Damping / inverse resonance (higher = softer, lower = resonant)
+} SvfFilter;
+
+static inline void svf_process(SvfFilter *s, int32_t input, int32_t *out_lp, int32_t *out_bp, int32_t *out_hp) {
+    int32_t hp = input - s->lp - ((s->q_q12 * s->bp) >> 12);
+    s->bp += (s->f_q12 * hp) >> 12;
+    s->lp += (s->f_q12 * s->bp) >> 12;
+    // Clamp integrators to prevent overflow on high resonance
+    if (s->bp > 65535) s->bp = 65535; else if (s->bp < -65535) s->bp = -65535;
+    if (s->lp > 65535) s->lp = 65535; else if (s->lp < -65535) s->lp = -65535;
+    if (out_lp) *out_lp = s->lp;
+    if (out_bp) *out_bp = s->bp;
+    if (out_hp) *out_hp = hp;
+}
+
+3. The Four Pure-C99 Instrument Synthesis Engines
+Every instrument in the game is defined by a 24-byte InstrumentPatch stored in ROM—allowing dozens of expressive orchestral, folk, and atmospheric timbres in under 1 KB total.
+3.1 Engine A: 2-Operator FM Synthesis with Feedback & Breath Layer
+Used for Temple Ocarina/Flute, Ancient Bronze Bells, Heroic Brass Horns, Cathedral Dungeon Organ, and Soft Celesta.
+ * Modulator Self-Feedback: Feeding a fraction of the modulator's previous sample back into its own phase adds rich brassy/woodwind harmonics without needing extra operators.
+ * Subtle LFO Vibrato & Breath: Flute and horn patches enable a delayed 5.2 Hz sine vibrato (ramps in 250 ms after note attack, just like a real player's breath) plus an 8% band-passed LFSR breath puff during the first 35 ms of note onset.
+static inline int16_t engine_fm_step(SynthChannel *ch) {
+    // 1. Modulator with optional self-feedback
+    ch->mod_phase += ch->mod_inc;
+    uint32_t fb_offset = (uint32_t)((ch->mod_prev * ch->feedback_amt) << 9);
+    int32_t mod_raw = lut_sin_interp(ch->mod_phase + fb_offset);
+    ch->mod_prev = (int16_t)mod_raw;
+
+    int32_t mod_env = (mod_raw * ch->mod_env.level_q15) >> 15;
+
+    // 2. Carrier modulated by shaped modulator + gentle delayed vibrato
+    ch->car_phase += ch->car_inc + ch->vibrato_delta;
+    uint32_t fm_shift = (uint32_t)((mod_env * ch->mod_index) << 11);
+    int32_t out = lut_sin_interp(ch->car_phase + fm_shift);
+
+    // 3. Apply amplitude envelope
+    return (int16_t)((out * ch->amp_env.level_q15) >> 15);
+}
+
+| Patch Name | Ratio (Car:Mod) | Feedback | Mod Envelope | Musical Role |
+|---|---|---|---|---|
+| Pastoral Ocarina / Flute | 1 : 1 | 0 | Soft 45 ms attack, gentle decay + 8% breath noise | Soaring Zelda-style Village & Temple lead melodies |
+| Cathedral Organ | 1 : 2 | 2 | Steady sustain with 35 ms soft onset | Majestic chords inside the Ancient Village Temple |
+| Ancient Bronze Bell | 2 : 7 (inharmonic) | 1 | High spike decaying over 1.4 s, long ring-out | Temple sanctuary chimes, relic vaults, midnight bells |
+| Heroic Brass Horn | 1 : 1 | 5 | 65 ms brassy swell into warm mid-sustain | Village Gym Guardian battles & dawn fanfares |
+| Hollow Dungeon Flute | 1 : 3 | 1 | Slow 120 ms attack, dark low-pass filter | Haunting, sparse echoes in subterranean vaults |
+3.2 Engine B: Karplus-Strong Physical String Modeling
+Used for Acoustic Harp, Medieval Lute, and Dungeon Pizzicato Strings.
+Instead of mimicking a string with oscillators, Karplus-Strong simulates an actual wave bouncing down a taut string inside a tiny circular buffer (int16_t ks_buf[256] = 512 bytes per voice).
+ * Pick-Position Coloring: Exciting the buffer with low-pass filtered noise simulates soft fingertips plucking a harp; brighter white noise shaped by a comb offset simulates a wooden lute pick.
+ * Accurate High-Note Tuning (1-Pole Allpass Fractional Delay): On lower sample rates (like 22,050 Hz), integer period lengths N = sr / freq can sound slightly sharp on high harp notes. A 3-line linear fractional interpolation at the read pointer keeps every high note in exact concert pitch (A4 = 440 Hz).
+static inline int16_t engine_ks_step(KsVoice *v) {
+    uint16_t idx0 = v->read_pos;
+    uint16_t idx1 = (idx0 + 1 >= v->period_int) ? 0 : idx0 + 1;
+
+    // 2-point low-pass averaging models natural high-frequency string damping
+    int32_t avg = (v->buf[idx0] + v->buf[idx1]) >> 1;
+    // Fractional interpolation for razor-accurate tuning across all octaves
+    int32_t tuned = avg + (((v->prev_avg - avg) * v->frac_q8) >> 8);
+    v->prev_avg = avg;
+
+    // Damping factor: 254/256 = shimmering harp; 244/256 = woody pizzicato
+    int16_t out = (int16_t)((tuned * v->damping_q8) >> 8);
+    v->buf[idx0] = out;
+    v->read_pos = idx1;
+    return out;
+}
+
+3.3 Engine C: Subtractive Multi-Wave + SVF Engine
+Used for Warm Cello Bass, Detuned Sub-Pads, and Village Gym Boss Leads.
+ * Generates rich harmonic bases (Triangle, Band-Limited Sawtooth, or Pulse-Width-Modulated Square) and shapes them through a dedicated SvfFilter whose cutoff frequency sweeps with a secondary filter envelope—giving basslines warm acoustic body and boss leads sharp bite.
+3.4 Engine D: LFSR Noise & Pitch-Swept Percussion
+Uses a zero-cost 16-bit Galois LFSR (lfsr = (lfsr >> 1) ^ (-(lfsr & 1u) & 0xB400u)) paired with a pitch-sweeping sine body:
+ * Temple War Drum / Kick: Sine sweeps 145 Hz → 44 Hz over 75 ms + short low-pass thump (180 Hz).
+ * Wooden Frame Drum / Snare: Band-pass noise burst (1,150 Hz) + crisp 210 Hz body resonance.
+ * Soft Shakers & Brush Hi-Hats: High-pass noise (4,800 Hz) with delicate 22 ms decay and velocity accenting on off-beats.
+4. Seamless Music Continuity & Organic Fading Engine (Anti-Abruptness System)
+Abrupt track switching—where walking two steps across a doorway or map border instantly kills one song and slams into another—breaks immersion immediately. Project Relic treats music as a continuous living atmosphere governed by four seamless transition mechanisms.
+4.1 Rule 1: Continuous Regional Music + Indoor Acoustic Filtering (No Song Switching!)
+Walking from the Village Overworld into a Player House, the Blacksmith Forge, or the Soup Pavilion NEVER stops or swaps the Village score.
+ * The exact same Village composition keeps playing seamlessly on the exact same beat.
+ * Crossing the doorway simply fires AUD_CMD_SET_ACOUSTIC_SPACE(SPACE_WOOD_INTERIOR).
+ * Over a silky 0.85-second slew, mod_audio applies an Indoor Acoustic Envelope:
+   * Smoothly lowers the Music Bus Low-Pass Filter cutoff from 18,000 Hz down to 2,600 Hz (creating the unmistakable warm sound of music heard softly through timber walls).
+   * Gently attenuates outdoor percussion channels by -9 dB while leaving the acoustic harp and bass warm and present.
+   * Smoothly crossfades outdoor bird/river ambience down (1.2 s) while bringing cozy hearth fire / soup-pot simmer ambience up (1.2 s).
+ * Stepping back outside opens the filter smoothly back to 18,000 Hz like pushing open a real wooden door into sunlight.
+4.2 Rule 2: Major Threshold Transitions (The 4-Stage Organic Fade Machine)
+Only when a player crosses a major world boundary (e.g., Village Overworld → Ancient Temple Sanctuary, Temple → Endless Dungeon Descent, or Village → Village Gym Arena) does the engine transition to a new composition. It never hard-cuts; instead it runs a deterministic 4-stage state machine:
+typedef enum {
+    MTRANS_PLAYING = 0,       // Normal steady playback
+    MTRANS_FADING_OUT,        // Logarithmic S-curve fade-out (1.8s to 2.8s)
+    MTRANS_ATMOSPHERIC_BREATH,// Brief music silence (0.8s to 1.5s) where ONLY ambience plays
+    MTRANS_FADING_IN          // New score enters gently on Bar 1 (1.2s to 2.2s)
+} MusicTransState;
+
+ * Stage 1 — Soft Logarithmic Fade-Out (1.8 s – 2.8 s): The outgoing score does not abruptly halt note releases. The sequencer stops triggering new notes while the Music Bus gain glides smoothly down vol_lut from 255 → 0, allowing ringing harp strings, bell tails, and reverb decay to dissolve naturally into the room.
+ * Stage 2 — The Atmospheric Breath (0.8 s – 1.5 s): For roughly one full second, only the new zone's environmental ambience is heard—a gust of cavern wind and an echoing water drip as you step off the dungeon staircase, or the gentle lap of the village river as you emerge back into daylight. This sonic "palate cleanser" makes the arrival of the next score feel deeply cinematic and prevents key-signature clashes.
+ * Stage 3 — Gentle Entrance (1.2 s – 2.2 s): The new composition begins cleanly at Bar 1 (its dedicated sparse intro—e.g., a single quiet harp arpeggio or low dungeon drone) while Music Bus gain rises smoothly along vol_lut.
+ * Rapid-Doorway Hysteresis Guard: If a player steps into the Temple and immediately steps back out 0.5 seconds later while still in MTRANS_FADING_OUT, the state machine cancels the pending switch and smoothly swells the original Village score right back up to 100%—zero song restarts, zero stutter!
+4.3 Rule 3: Gradual Time-of-Day Drift (Morning → Dusk → Night)
+The village music never snaps at 18:00. Between 17:45 and 18:15 (30 full real-world seconds), mod_seq performs a continuous musical evolution:
+ * Tempo Glide: Sequencer BPM drifts imperceptibly by -0.6 BPM per second (108 BPM → 90 BPM).
+ * Instrumentation Fade: Light morning shakers and high twin-flute flourishes fade out softly over 8 musical bars via per-channel gain slewing.
+ * Harmonic Shift: At the very next natural 4-bar cadence boundary, the arrangement pointer shifts to the Dusk harmony section (warm solo lute, muted flute, and soft cello sustain) while dusk crickets gently swell beneath.
+4.4 Rule 4: Continuous Stalker Tension Slew (Zero Panic-Switch Jarring)
+Inside the Endless Dungeons, encountering a Stalker never replaces the dungeon music with a jarring separate "chase track." Instead, all three tension states live inside the same beat-locked composition controlled by a continuous slewed value tension_current (0..255):
+ * 0 – 40 (Exploration): Only the atmospheric flute, pizzicato strings, and cavern drone are audible.
+ * 41 – 150 (Stalker INVESTIGATE): As tension_current slews upward over 2.0 seconds, a muted low heartbeat war drum and quiet creeping bass tick gradually materialize underneath the existing melody.
+ * 151 – 255 (Stalker HUNT): On the next rhythmic beat, driving tribal percussion and tense string ostinatos ramp smoothly over 0.6 seconds (never snapping in mid-waveform).
+ * Slow Adrenaline Cooldown: Once Line-of-Sight breaks and the Stalker loses you, tension_current decays gradually over 4.5 full seconds—letting the percussion dissolve back into silence organically as you catch your breath behind a temple pillar.
+5. Long-Form Musical Scores & Sequencer Format (mod_seq)
+To prevent listener fatigue during long play sessions, every major score is composed as a 2.5 to 4.5 minute evolving piece rather than a repetitive 8-bar loop, while consuming only 3 to 6 KB of ROM per song.
+5.1 Three-Tier Compact Score Architecture
+// 3 bytes per note event inside a 4-bar Pattern
+typedef struct __attribute__((packed)) {
+    uint8_t delta_ticks;   // 16th-note steps since previous event (0 = simultaneous chord)
+    uint8_t midi_note;     // 0..127 pitch (0xFE = smooth note-off, 0xFF = pattern end)
+    uint8_t vel_and_dur;   // bits 0-3: velocity (0..15), bits 4-7: quantized duration
+} NoteEvent;
+
+// Macro-Arrangement Row (chains 4-bar patterns across 8 logical tracks)
+typedef struct {
+    uint16_t pattern_id[8];  // Pattern index per track (0xFFFF = silent track this bar)
+    int8_t   transpose[8];   // Semitone shift (reuses melodies in new keys for free!)
+    uint8_t  layer_mask;     // Which tracks belong to Base, Dusk, Investigate, or Hunt
+    uint8_t  repeat_count;
+} SongSection;
+
+ * Deterministic Humanization: On every note trigger, the sequencer applies subtle musical phrasing—accenting downbeats by +8% velocity, softening off-beats by -6%, adding subtle 2–5 ms strumming stagger across harp chords so chords roll like real fingers across strings instead of firing robotically on the same sample, and alternating occasional ornament passes on the second loop.
+5.2 Complete Zone-by-Zone Score Catalog
+| Major Score | Cycle Length | Tempo & Key | Instrumentation & Long-Form Musical Narrative |
+|---|---|---|---|
+| 1. Village Overworld Suite (Covers Village, Houses, Shops, Soup Pavilion via acoustic filtering) | 3 min 45 sec | 108 BPM (Day) → 90 BPM (Dusk), D Major / B Minor | Intro (8 bars): Sunlit solo Karplus-Strong harp arpeggio rolling gently over river ambience. Theme A (16 bars): Warm FM Ocarina enters with a noble, memorable Zelda-style adventure melody supported by triangle cello bass. Theme B (16 bars): Key lifts into bright Lydian harmony with twin flute counter-melody and soft frame-drum groove. Quiet Bridge (12 bars): Drums and bass drop away for an intimate medieval lute solo where you clearly hear the village breeze and river shore. Reprise & Gentle Cadence (16 bars): Full melody blooms back before settling smoothly into the loop. |
+| 2. Ancient Temple Sanctuary Suite | 3 min 10 sec | 74 BPM, E Dorian (Ancient Modal) | Intro (8 bars): Deep sustained FM Cathedral Organ fifths echoing through temple delay. Main Theme (24 bars): Sparkling descending acoustic harp patterns answered by resonant bronze temple bells on phrase boundaries. Sanctuary Bridge (16 bars): Haunting solo low flute melody reflecting ancient history, swelling briefly with brass warmth before dissolving back to organ and chimes. |
+| 3. Endless Dungeon Atmospheric Suite | 4 min 15 sec | 92 BPM (Base), C Minor / Phrygian | Designed with intentional breathing space (30% rhythmic rests) so players never get a headache and can hear pickaxe echoes, water drips, and Stalker movement clearly. Base Layers: Hollow low FM flute, sparse plucked pizzicato strings, and a deep breathing sub-bass drone. Tension Layer 1 (INVESTIGATE): Muted heartbeat war drum + uneasy chromatic cello tick fading smoothly in. Tension Layer 2 (HUNT): Driving double-time percussion, sharp brass stabs, and urgent staccato string ostinato. |
+| 4. Village Gym Guardian Suite | 2 min 50 sec | 138 BPM, A Minor → B Minor (Phase 2) | Phase 1 (100%–41% Boss HP): High-energy heroic FM brass fanfare over driving temple war drums, crisp snare grooves, and agile sawtooth lead runs. Phase 2 Transition (≤ 40% Boss HP): Waits cleanly for the current 2-bar boundary, fires a dramatic 1-bar drum fill, and smoothly modulates up a whole step into B Minor with blazing harp arpeggios and triumphant lead harmonies. |
+6. Spatial Environmental Soundscape (mod_ambience)
+Rather than cluttering the world with artificial chatter, Project Relic makes every square inch of the world feel physically alive through continuous procedural nature and craft sounds.
+6.1 Proximity Scanning & Smooth Distance Fading
+Every 10 simulation ticks (6 Hz), mod_sim scans a 10-tile radius around the active camera(s), computes the inverse Manhattan distance and left/right stereo offset to the closest environmental tiles (TILE_WATER, TILE_FORGE, TILE_SOUP_POT, TILE_TORCH), and sends smooth target levels via AUD_CMD_UPDATE_AMBIENCE. Inside mod_audio, each ambience channel slews its gain over 400 ms so walking toward the riverbank smoothly swells the sound of rushing water without stepping or popping.
+6.2 Procedural Ambience Sound Recipes
+| Environmental Sound | Spatial Trigger | Pure C99 DSP Recipe |
+|---|---|---|
+| River Flow & Shore Waves | Within 9 tiles of TILE_WATER; swells smoothly as distance drops to 1 tile. | Dual-Layer Filtered Pink Noise: (1) Steady band-pass river current (380–850 Hz). (2) Higher shore-lapping band (1,300–2,400 Hz) whose volume and cutoff are modulated by two asynchronous slow sine LFOs (0.17 Hz and 0.29 Hz)—producing organic, never-repeating shore waves that sync directly to AudioVisSync.water_swell. |
+| Village Breeze & Morning Songbirds | Outdoor Village tiles (06:00 – 17:59). | Whisper-soft low-pass wind (220 Hz) swelling slowly every 9–14 seconds + sparse, distant 2-note FM sine bird chirps (2,300 Hz → 3,150 Hz over 40 ms) panned gently left and right. |
+| Village Dusk & Night Crickets | Outdoor Village tiles (18:00 – 00:00). | Soft, warm rhythmic pulse-modulated 4,100 Hz sine chirps (3 rapid pulses, 650 ms pause), slightly detuned in stereo so dusk feels cool and peaceful. |
+| Blacksmith Forge & Anvil | Within 8 tiles of Bram's Smithy during working hours (08:00 – 19:00). | Warm low-pass hearth crackle + crisp metallic anvil strikes (FM bell ratio 1:2.76 at 1,650 Hz, damped over 180 ms) triggered directly by Bram's animation frame so sight and sound match identically. |
+| Soup Pavilion Hearth | Within 5 tiles of Nani Tara's Soup Stall or inside Player Houses with a lit lantern. | Gentle low-mid pot simmer (160 Hz filtered noise bursts) + subtle soft fire pops (3,200 Hz 1 ms micro-impulses). |
+| Dungeon Cavern Wind & Water Drips | Continuous inside all Endless Dungeon floors. | Deep low-passed subterranean air rumble (65–120 Hz) + randomized echoing Water Drips (a tiny 30 ms sine sweeping upward 880 Hz → 1,620 Hz routed into the temple/cavern delay tap). |
+| Temple Midnight & Dusk Bells | Global Village & Dungeon time milestones (18:00, 22:00, 00:00). | Deep, solemn FM bronze bell (220 Hz fundamental, 2:7 ratio, 3.2-second decay) ringing once at Dusk, twice at 22:00 Warning, and three resonant tolls at Midnight—quietly ducking music by -4 dB during the bell strike. |
+7. Procedural Gameplay SFX & Clean Classic UI Audio
+Every gameplay sound effect runs on dedicated SFX channels with subtle deterministic ±4% pitch variation per trigger so digging 10 tiles in a row feels tactile and organic, never mechanical.
+7.1 Combat, Digging & Exploration SFX Recipes
+| Gameplay Event | Pure C99 DSP Recipe | Tactile Purpose |
+|---|---|---|
+| Sword Hit 1 (Quick Slash) | Fast band-pass noise sweep 1,900 Hz → 580 Hz (55 ms). | Light, crisp wind-cut feel. |
+| Sword Hit 2 (Cross Cut) | Tighter noise sweep 2,150 Hz → 650 Hz (50 ms) + subtle pitch lift. | Signals combo escalation cleanly. |
+| Sword Hit 3 (Relic Finish) | Deep low-mid whoosh + shimmering FM steel ring (1,180 Hz, 140 ms). | Audible payoff for landing the finisher. |
+| Blade Hit Impact | Short 130 Hz → 55 Hz thump + 25 ms bright crunch synced to the 3-frame hitstop. | Gives pixel combat unmistakable weight. |
+| Pickaxe — Soft Earth | Warm low-pass thud (240 Hz, 65 ms) + brief sandy crumble noise. | Instant feedback that tile breaks in 1 hit. |
+| Pickaxe — Cracked Sandstone | Mid-frequency stone crack (680 Hz) + 3 staggered 8 ms pebble clicks. | Signals fragile secret wall. |
+| Pickaxe — Dense Basalt / Obsidian | Sharp FM metallic TINK! (1,850 Hz, ratio 1:2.76) + low stone groan. | Communicates heavy armor & large noise radius. |
+| Pickaxe — Unbreakable Wall | Flat, dull hollow CLANK (420 Hz) with fast 35 ms cutoff. | Tells the player immediately without text popups. |
+| Gems & Coins Pickup | Bright 2-note FM chime (E6 → B6). Rapid pickups climb a pentatonic scale (C6, D6, E6, G6, A6, C7) over a 1.5 s streak window. | Classic Zelda treasure-rush satisfaction. |
+| Relic Chest Fanfare | 4-note ascending brass & harp arpeggio (1.8 s). Gently ducks background music by -6 dB over 250 ms, then restores smoothly over 1.2 s. | Celebrates rare finds without killing the song. |
+| Surface-Aware Footsteps | Ultra-subtle (-18 dB) 16 ms filtered taps: soft brush (Grass), crisp click (Temple Stone), hollow knock (Stairs/Wood), tiny splash (Water Edge). | Grounds grid movement in physical space. |
+| Downed & Revive | Downed: soft muted heartbeat (55 Hz double-thump every 0.85 s) + faint beacon chime. 5s Forfeit Unlock: single quiet bell. Revive Complete: warm rising harp chord. | Clear urgency without harsh sirens. |
+7.2 Clean Classic Zelda UI & Dialogue Audio
+ * Dialogue Text Printing: Silent by default so players enjoy the Village music, river shore, and temple ambience cleanly with zero vocal fatigue (an optional Settings toggle enables a barely audible soft paper-scroll tick).
+ * Page Advance / Confirm (A): Single soft Karplus-Strong harp pluck or muted wooden marimba tap (18 ms, warm pentatonic pitch).
+ * Menu Cancel / Back (B): Soft descending muted woodblock tap (15 ms).
+ * Menu Cursor Move: Tiny low-volume tactile click (8 ms, band-passed at 900 Hz).
+ * Dungeon Companion Alert ("! STALKER!"): Clean, urgent 2-note metallic alert chime (A5 → E6, 90 ms) — immediately readable in chaotic co-op without robotic speech.
+8. Master Mixing Bus, Reverb & 4-Way Split-Screen Governance
+8.1 Fixed-Point Signal Routing Pipeline
+Every block of PCM samples flows through six strictly ordered integer stages inside audio_mix_block():
+ * Music Sub-Bus (int32_t mus_L, mus_R): Sums all active melodic, harp, bass, and percussion channels → applies the Indoor Acoustic SVF Filter (smoothly slewed cutoff) → applies the Organic Fade & Ducking Multiplier (vol_lut[fade_level]) → sends a configurable wet fraction (0% outdoors, 25% dungeon, 40% ancient temple) into the Reverb/Delay Bus.
+ * Ambience Sub-Bus (int32_t amb_L, amb_R): Sums spatial river, breeze, forge, and cavern emitters with per-sample distance and stereo pan slewing.
+ * SFX & UI Sub-Bus (int32_t sfx_L, sfx_R): Sums combat, digging, footsteps, and clean UI confirms with viewport stereo panning and subtle temple delay send.
+ * Reverb / Delay Processor (Tier 1–3):
+   * Tier 1 (JioPhone / STB): Lightweight 1-tap circular echo buffer (4,096 samples = 8 KB RAM, ~185 ms slapback damped by a 1-pole low-pass filter) creating rich cavern and temple depth for almost zero CPU.
+   * Tier 3 (PC / Flagship): Fixed-point Schroeder Hall Reverb (4 mutually prime parallel Comb filters + 2 series Allpass diffusers, ~48 KB RAM) giving the Ancient Temple lush concert-hall air.
+ * Master Sum & Soft-Clip Limiter: Sums Music + Ambience + SFX + Reverb into a 32-bit master signal and passes through a fast integer cubic soft-clipper so even 4 players swinging swords simultaneously in a boss fight stays warm and punchy with zero harsh digital clipping:
+   static inline int16_t soft_clip_q15(int32_t x) {
+    if (x > 32767)  return 32767;
+    if (x < -32768) return -32768;
+    // Gentle cubic warmth above 75% headroom: y = x - (x^3 / 3) scaled in fixed-point
+    int32_t x_sq = (x * x) >> 15;
+    int32_t x_cu = (x_sq * x) >> 15;
+    int32_t out  = x - (x_cu >> 2);
+    return (int16_t)((out * 4) / 3);
+}
+
+ * Hardware Output Write: Interleaves final int16_t stereo (or averaged mono on Tier 0) straight into the HAL DMA buffer.
+8.2 4-Way Split-Screen Audio Policy (Zero Cacophony)
+When 4 local friends share one PC or TV screen across different rooms, mod_audio enforces three strict rules so the soundtrack always feels composed and intentional:
+ * Single Smooth Music Bed with 4-Second Hysteresis: Only ONE major score plays at a time, automatically selecting the highest-drama active zone (Stalker HUNT → Village Gym Boss → Dungeon Explore → Ancient Temple → Village). A 4-second hysteresis lock prevents the music from ping-ponging back and forth if players walk rapidly in and out of doorways. (Players may also lock music ownership strictly to Viewport 1 in Pause Settings.)
+ * Spatial Viewport Stereo Panning: Gameplay SFX pan subtly toward the active player's side of the screen (P1/P3 Left Viewports: pan = 86, P2/P4 Right Viewports: pan = 170) so couch co-op players instinctively hear whose pickaxe hit basalt or whose blade triggered a Stalker. Global alerts (Midnight Bell, Downed Player Beacon, Relic Chest) remain dead-center (pan = 128).
+ * Same-Frame SFX Deduplication: If two local players strike sandstone on the exact same 60 Hz tick, the mixer automatically staggers the second trigger by 10 ms and shifts its pitch by +3%—producing a crisp double-strike instead of muddy phase-cancellation.
+9. Audio-to-Visual Synchronization Bus (AudioVisSync)
+To fuse sight and sound across every hardware tier, mod_audio updates a lock-free 8-byte telemetry struct at the end of every audio block, which mod_gfx reads during render_frame():
+typedef struct {
+    uint8_t beat_pulse;        // Spikes to 255 on every musical downbeat, decays smoothly to 0
+    uint8_t bass_energy;       // 0..255 real-time low-frequency RMS energy
+    uint8_t stalker_heartbeat; // 0..255 synchronized directly to the Stalker tension drum
+    uint8_t water_swell;       // 0..255 driven directly by the river shore wave LFO crest
+    uint8_t impact_flash;      // Spikes on Hit 3 finishers and vault wall shatters
+    uint8_t reverb_depth;      // 0..255 reflects current room echo (drives dungeon dust/mist)
+    uint8_t padding[2];
+} AudioVisSync;
+
+ * River & Shore Waves: Riverbank foam tiles advance their palette-cycle frames directly on water_swell crests so the white foam rolls onto the grass in exact lockstep with the shore sound.
+ * Living Torches & Temple Glow: Torchlight brightness halos (Tier 2–3) and palette-cycled firelight (Tier 1) gently breathe with bass_energy and beat_pulse.
+ * Stalker Dread Vignette: Subtle dark-crimson corner pulses breathe strictly with stalker_heartbeat during HUNT tension—never flashing randomly.
+ * Combat Weight: Hitstop micro-shakes fire on the exact frame of impact_flash.
+10. Verified Tier 1 RAM & CPU Performance Budget
+Every byte of mod_audio on Tier 1 hardware (JioPhone KaiOS / Linux /dev/fb0 Set-Top Box at 22,050 Hz) is accounted for statically inside MediaArena:
+| Audio Subsystem | Exact Allocation | Tier 1 RAM |
+|---|---|---|
+| Lock-Free Command Ring Buffer | 128 × 8 bytes (AudioCmd) | 1.0 KB |
+| 10 Synth Channels + ADSR + SVF State | 10 × 96 bytes | ~1.0 KB |
+| Karplus-Strong String Delay Buffers | 4 string voices × 256 × int16_t | 2.0 KB |
+| Sequencer & Transition State Machine | Track cursors, humanizer RNG, hysteresis timers | ~1.5 KB |
+| 1-Tap Cavern/Temple Echo Ring Buffer | 4,096 × int16_t (~185 ms @ 22.05 kHz) | 8.0 KB |
+| ROM Lookup Tables (Cached / Static) | sin_lut + midi_inc_lut + vol_lut + Patch Table | 2.5 KB |
+| Double-Buffered HAL PCM Mix Buffers | 2 × 512 frames × 2 ch × int16_t | 4.0 KB |
+| Ambient Filter & SFX Pool Scratch | Spatial LFOs + 2 Ambience + 2 SFX generators | ~2.0 KB |
+| TOTAL TIER 1 AUDIO FOOTPRINT | Complete music, ambience, SFX & echo engine | ~22.0 KB (8 KB headroom under 30 KB cap) |
+ * Estimated CPU Cost (Tier 1, 22,050 Hz): Roughly 120–180 integer instructions per output sample across all 10 active channels (~3.5 million simple integer ops/sec)—consuming less than 3% of a single 1.1 GHz JioPhone Cortex-A7 core and less than 0.1% of a desktop PC core.
+
+Here is the doc 4
+
+PROJECT RELIC — Multi-Tier Pixel Art, 60 FPS Animation & .rpak Asset Pipeline Specification (docs/04_ART_AND_ANIM.md)
+Document Status: v1.0 — Standalone Master Visual & Animation Specification
+Visual Mandate: 100% Hand-Crafted 2D Pixel Art (Zero 3D Pre-Renders, Zero Generic Flat Shapes)
+Aesthetic Pillar: Pure Classic Legend of Zelda Ancient Adventure — Crisp GBA/64-Bit-Grade 2D Detail at Locked 60 FPS
+Cross-Device Law: Identical Logical Silhouette & Readability Across Smartwatch (Tier 0), JioPhone/STB (Tier 1), Android (Tier 2), and PC HD (Tier 3)
+1. Visual Direction & The Anti-Congestion Law
+1.1 Aesthetic Identity
+Project Relic looks and feels like a lost flagship 2D Legend of Zelda adventure pushed to its absolute artistic peak: weathered limestone temples overgrown with emerald moss, sun-dappled riverbanks with foaming stones, warm lantern-lit village cottages, hammered steel blades, and subterranean vaults carved from sandstone, basalt, and obsidian.
+ * Zero Pre-Rendered 3D Models: Every tile, temple column, villager, Stalker, and weapon arc is hand-crafted 2D pixel art with crisp pixel clusters, deliberate silhouettes, and clean shading.
+ * Zero "Cozy Pastel" Fluff & Zero Neon Slop: Colors are rich, earthy, ancient, and grounded—deep forest greens, warm terracotta roofs, sunlit sandstone, cool slate shadows, and vibrant gemstone accents (ruby, sapphire, gold) that pop instantly against dungeon stone.
+1.2 The Three-Tier Contrast Rule (Zero Screen Congestion)
+The single biggest reason 2D pixel games look ugly or unreadable on a 160×120 4-way split-screen TV quadrant, a JioPhone, or a smartwatch is background noise fighting the foreground. Every single asset in Project Relic obeys a strict visual hierarchy:
+| Visual Layer | Saturation & Value Range | Outline Rule | Purpose |
+|---|---|---|---|
+| Layer 1: Walkable Ground & Distant Floors | Low-to-mid contrast, harmonious earthy values (never pure white or pure black). | No dark outlines. Soft internal texture clusters only. | Lets the player's eye glide effortlessly without visual fatigue. |
+| Layer 2: Architecture, Walls, Trees & Stairs | Medium-high contrast with clear top-down lighting (bright top caps, cool shaded front faces). | Soft colored outlines (20–30% darker than base hue) separating wall tops from vertical cliff faces. | Clearly defines walkable boundaries, elevation jumps, and diggable cracks at a glance. |
+| Layer 3: Interactive Entities (Players, 20 Villagers, Stalkers, Mobs, Gems, Chests, Cracked Seams) | High contrast, rich saturated accents, bright specular highlights. | Crisp dark hue-shifted outlines + a soft grounding drop shadow directly underneath. | Guarantees 0.1-second target recognition even in chaotic 4-player split-screen combat. |
+1.3 Perspective Geometry (Classic 3/4 Oblique Top-Down)
+Like The Legend of Zelda: The Minish Cap and Pokémon Emerald, the world uses a crisp 3/4 oblique top-down projection:
+ * Every logical floor tile is a perfect 1 : 1 square (16×16 on Tier 0/1, 32×32 on Tier 2, 64×64 on Tier 3).
+ * Vertical walls, temple pillars, and characters project upward above their base ground tile (1.5× to 2.0× tile height), creating rich architectural volume and allowing characters to physically walk behind pillars, temple arches, and rooftops via Y-sorting.
+2. Multi-Tier Resolution & Anchor Scaling Matrix
+Because mod_sim operates exclusively in 8.8 fixed-point Logical World Units (1 Tile = 256 Units), artists can craft ultra-detailed HD sprites for PC/Android while weak devices render crisp 16×16 GBA-grade sprites—with 100% identical hitboxes and alignment.
+2.1 Asset Dimension Table by Hardware Tier
+| Asset Category | Logical Footprint | Tier 0 & Tier 1 (Watch / JioPhone / STB) | Tier 2 (Android / Mid TV) | Tier 3 (PC HD / Flagship) |
+|---|---|---|---|---|
+| Standard Floor / Wall Tile | 1 × 1 tile | 16 × 16 px (4bpp) | 32 × 32 px (8bpp/RGBA) | 64 × 64 px (RGBA + Normal) |
+| Player / Villager Sprite | 1 × 1 tile | 16 × 24 px (head overlaps tile above) | 32 × 48 px | 64 × 96 px |
+| Weapon / Pickaxe Overlay | 2 × 2 arc box | 32 × 32 px | 64 × 64 px | 128 × 128 px |
+| Stalker Sentinel | 1 × 1 tile | 24 × 32 px (imposing silhouette) | 48 × 64 px | 96 × 128 px |
+| Village Gym Guardian (Boss) | 2 × 2 or 3 × 3 tiles | 48 × 48 px to 64 × 64 px | 96 × 96 px to 128 × 128 px | 192 × 192 px to 256 × 256 px |
+| Temple Pillar / Tree Canopy | 1 × 1 base, 1 × 3 tall | 16 × 48 px | 32 × 96 px | 64 × 192 px |
+2.2 Universal Foot-Center Anchor Law
+Every entity sprite—regardless of tier or canvas size—defines its Origin Anchor at the exact center-bottom of its logical ground tile (foot_x = sprite_w / 2, foot_y = sprite_h - foot_pad).
+ * On Tier 1 (16×24 character): Anchor is (8, 22) — leaving 2 pixels below the soles for the grounding shadow.
+ * On Tier 3 (64×96 character): Anchor is (32, 88) — exact 4× scale.
+ * When mod_gfx draws an entity at logical position (world_x, world_y), it converts (world_x, world_y) to tier pixels and subtracts (anchor_x, anchor_y). A character standing directly in front of a cracked wall touches that wall to the exact pixel on every device on Earth.
+3. Color Palette Architecture, Hue-Shifting & Dynamic Lighting
+3.1 The 16-Color (4bpp) Palette Standard (Tier 0 & Tier 1)
+To match and surpass classic GBA visuals in kilobytes of RAM, Tier 0 and Tier 1 sprites use 4 bits per pixel (2 pixels packed per byte), indexing into 64 shared RGB565 Palette Banks (64 × 16 × 2 bytes = 2 KB total RAM).
+Every 16-color sprite palette follows a strict slot layout so runtime outfit swaps and hit-flashes work identically on every sprite:
+| Palette Index | Role | Artistic & Technical Rule |
+|---|---|---|
+| 0 | Transparent | Skipped by blitter (if (idx != 0)). Never drawn. |
+| 1 | Deep Hue-Shifted Outline | Never pure #000000 black—use rich deep indigo (#1A1423) or warm umber (#241612). |
+| 2 – 4 | Skin / Neutral Base Ramp | 3-step ramp (cool shadow → midtone → warm highlight). |
+| 5 – 8 | Primary Tunic / Armor Ramp | 4-step swappable ramp! Changing just these 4 colors turns a Hero tunic from Forest Green to Crimson, Royal Cobalt, or Obsidian Gold for 0 extra sprite bytes. |
+| 9 – 11 | Secondary Trim / Leather / Wood | Boots, belts, shields, and pack straps. |
+| 12 – 14 | Metallic / Accent / Gem Ramp | Bright steel highlights, gold buckles, glowing Stalker eyes. |
+| 15 | Pure Specular / Impact White | Crisp blade glints, sparkle centers, and shield gleams. |
+3.2 Mandatory Hue-Shifting Discipline
+Amateur pixel art shades colors by sliding brightness straight down toward gray/black, making sprites look muddy and lifeless. Project Relic enforces strict Hue-Shifting across all tiers:
+ * Toward Shadows: Shift hue cooler (toward deep blue, teal, or violet) while slightly raising saturation.
+ * Toward Highlights: Shift hue warmer (toward golden yellow or ivory) while gently lowering saturation.
+ * This single rule gives even a 16×16 Tier 1 stone block rich, sunlit three-dimensional warmth.
+3.3 Dynamic Time-of-Day Palette Interpolation (Zero Extra Art!)
+Rather than authoring 4 separate village tilesets for Morning, Afternoon, Dusk, and Night, the engine stores 4 Master Palette Tables in ROM (2 KB each) and smoothly interpolates RGB565 channels every few seconds as world_minute advances:
+ * 06:00 – 08:30 (Dawn): Crisp rose-gold highlights, cool misty blue shadows.
+ * 08:30 – 17:30 (Sunlit Day): Vibrant emeralds, warm sunlit limestone, clear azure river water.
+ * 17:30 – 20:30 (Golden Dusk): Rich amber highlights, lengthening purple shadows; village lantern indices (13–15) crossfade from muted brass to glowing warm orange.
+ * 20:30 – 00:00 (Deep Night): Cool moonlit indigo wash across outdoor tiles while lantern halos and dungeon torch palettes stay blazing warm—creating dramatic classic Zelda contrast.
+3.4 Zero-RAM Palette Cycling & AudioVisSync Integration
+Animated environmental textures cost 0 extra tile frames on Tier 0/1 by rotating 3–4 consecutive indices inside a palette bank:
+ * River Flow: Indices 12 → 13 → 14 → 15 cycle every 10 frames (6 Hz) to animate shimmering river currents.
+ * River Shore Foam: Driven directly by AudioVisSync.water_swell from docs/03_SYNTH_SPEC.md—as the procedural shore wave LFO crests, white foam indices roll cleanly onto the riverbank grass in exact audiovisual lockstep.
+ * Dungeon Torches & Blacksmith Forge: Indices 13–15 flicker subtly using AudioVisSync.bass_energy, making firelight breathe with the dungeon drone.
+ * Gem Veins & Relic Chests: A single glint index sweeps diagonally across ruby/sapphire pixels every 2.5 seconds so hidden treasure catches the eye cleanly.
+3.5 Tier 2 & Tier 3 Hardware Lighting (Fairness-Locked)
+On Android (Tier 2) and PC (Tier 3), the hardware renderer layers real-time GPU atmosphere directly over the crisp pixel art:
+ * Tier 2: Additive alpha light halos around torches, player lanterns, gems, and Stalker eyes + soft dynamic drop shadows.
+ * Tier 3 (PC HD): Optional 2D Normal Map pass (stored in assets_tier3.rpak) so directional torchlight catches individual carved bricks on temple walls and gleams across sword steel, plus real-time 2D shadow casting behind temple pillars and floating atmospheric dust motes.
+ * Crossplay Fairness Lock: Regardless of GPU shaders, dungeon darkness outside the player's logical visibility radius (7 tiles, expanded to 9 tiles with Companion Sera's lantern) remains strictly occluded on all 4 tiers.
+4. Tilemap Architecture, Elevation, Stairs & Y-Sorting
+4.1 Multi-Elevation (z = 0..3) & Temple Architecture
+To deliver genuine verticality—like climbing the terraces of the Ancient Village Temple or crossing a stone bridge while a friend walks beneath it—tilesets include dedicated Elevation Blocks:
+ * Vertical Cliff / Wall Faces (height = 1 tile per z step): Distinct top rim (walkable lip), carved stone masonry face, and base shadow line meeting the ground below.
+ * North/South Front Stairs: Render receding horizontal stone steps with alternating highlight/shadow treads; stepping onto TILE_STAIRS_UP smoothly increments elevation_z while shifting the character's vertical render offset seamlessly.
+ * East/West Side Stairs: Render diagonal stepped stone profiles with low stone banisters so side-climbing temple towers looks crisp and sculptural.
+ * Bridges & Archways: The bridge deck lives on elevation_z = 1 (Pass 3 Overhead when viewed by a player on z = 0), while pillars supporting it live on z = 0 (Pass 2 Y-Sorted).
+4.2 16-State Bitmask Auto-Tiling
+To eliminate repetitive "grid-box" ground textures, terrain edges (grass-to-dirt road, riverbank shore, temple wall caps) use a 4-neighbor cardinal bitmask (N=1, E=2, S=4, W=8 → 16 clean variants) pre-baked into the map compiler so every cobblestone curve, grassy edge, and subterranean tunnel looks hand-sculpted.
+4.3 Destructible Dungeon Tile Visual States
+Players must read wall material and damage state instantaneously without floating health bars cluttering the maze:
+| Material Tier | Visual Identity | Damage Visual Feedback | Break Burst FX |
+|---|---|---|---|
+| Soft Ruin Earth | Warm packed ochre soil with small roots & pebbles | Breaks in 1 hit | 6 brown dirt clods + soft dust puff |
+| Cracked Sandstone | Tan carved blocks with subtle diagonal seam lines | 2 progressive dark fracture overlays (hp_variant) | 8 sandstone chips + golden dust cloud |
+| Dense Basalt | Dark blue-gray volcanic brick with iron rivets | Deep jagged cracks + bright glowing impact sparks on strike | 10 heavy dark shards + 2-px viewport micro-shake |
+| Ancient Obsidian Vault | Glossy violet-black stone inlaid with faint gold runes | Runes flare bright gold on each valid Tier 3/4 strike | Shimmering purple-gold shard burst + brief light flash |
+| Structural Temple Wall | Massive beveled pillar-stone with moss trim | Zero cracks; dull gray spark bounce on pickaxe hit | None (unbreakable) |
+ * Dug Floor Persistence: Once broken, a tile flips TILE_FLAG_DUG_OPEN and switches to a recessed excavated rubble floor variant bordered by scattered pebbles, making player-dug shortcuts immediately distinguishable from original temple corridors.
+4.4 Exact 3-Pass Render Order & Y-Sorting Key
+Inside every active viewport (1 full-screen or 4 split-screen quadrants), mod_gfx renders in exact deterministic order:
+ * Pass 1 — Ground & Lower Floors: Draws all floor tiles, animated river tiles, stair treads, dug rubble floors, and vertical wall faces at or below the camera's active elevation.
+ * Pass 2 — Y-Sorted Entities & Tall Props: Collects every visible Player, Villager, Stalker, Dungeon Mob, Gym Guardian, Chest, Loot Gem, Temple Pillar, and Tree Trunk into FrameScratchArena and sorts by:
+   uint32_t sort_key = ((uint32_t)obj.elevation_z << 16) | (uint16_t)(obj.world_y & 0xFFFF);
+
+   * Draw Stack per Actor: (a) Grounding drop shadow → (b) Base body sprite → (c) Hair/hat overlay → (d) Active sword/pickaxe overlay (drawn behind body when facing North, in front when facing South/East/West) → (e) Smear arc / hit sparks.
+ * Pass 3 — Overhead Canopies, Darkness & Per-Viewport HUD: Draws upper roof eaves, treetop crowns, bridge decks above z = 0, dungeon fog-of-war / torchlight, Stalker dread vignette, and crisp viewport UI.
+5. Modular Character, Villager & Stalker Silhouette Design
+5.1 Modular Sprite Layering (Zero Clone Villagers, Minimal Memory)
+Instead of drawing 20 full 80-frame spritesheets for every villager and 16 separate player sheets for every weapon/armor upgrade, characters assemble cleanly at draw time from 4 lightweight modular layers:
+[ Layer 4: Tool / Smear Overlay ]   <-- Swapped per Sword/Pickaxe Tier (4 tiers each)
+[ Layer 3: Hair / Hat / Beard   ]   <-- Unique per Villager / Player customization (16x16)
+[ Layer 2: Base Body + Tunic    ]   <-- Shared agile archetypes (Standard, Tall, Heavy, Child) + 16-color Palette Swap
+[ Layer 1: Soft Ground Shadow   ]   <-- Single 16x8 oval sprite reused by every grounded entity
+
+ * Horizontal Flip Savings: Left-facing (DIR_WEST) animations mirror Right-facing (DIR_EAST) pixels directly in the blitter (src_x = width - 1 - x), immediately cutting directional art storage by 25% with zero visual compromise.
+5.2 Unmistakable Threat Silhouettes (Stalkers & Gym Guardians)
+Even on a tiny 128×128 smartwatch screen or dim dungeon corner, players must recognize every threat within a split second by shape and color accent alone:
+ * Stalker 1 — The Hunter: Tall, hunched crimson-hooded silhouette (24×32 on Tier 1) with twin piercing amber eyes and a jagged lantern-staff. Leaves faint fading ember footprints when in HUNT state.
+ * Stalker 2 — The Trapper: Lean, predatory charcoal-and-teal cloaked figure holding twin curved silver sickles held wide at its sides—instantly readable as an ambush flanker.
+ * Stalker 3 — The Lurker: Broad, ancient moss-covered stone-armored sentinel with a glowing violet rune core in its chest. Appears nearly identical to an ancient temple statue when dormant, then cracks open with glowing seams when awakened!
+ * The 5 Village Gym Guardians: Each occupies a commanding 2×2 or 3×3 tile presence with distinct telegraph animations (a crisp 0.5-second bright gold/red wind-up glow before heavy slam or charge attacks so players can time their B Dodge Roll cleanly).
+6. Liquid 60 FPS Animation System & Combat Juice
+6.1 Normalized Phase Mapping (0..255 Across All Tiers)
+Every animation in mod_sim advances a normalized uint8_t anim_phase from 0 to 255 at locked 60 Hz. Each client maps anim_phase to its local .rpak tier frame count:
+uint8_t frame_idx = (uint8_t)(((uint16_t)actor->anim_phase * sheet->frame_count) >> 8);
+
+6.2 Master Animation Catalog & Tier Frame Densities
+| Animation State (anim_id) | Sim Duration (60 Hz Ticks) | Tier 0 (Watch) | Tier 1 (JioPhone/STB) | Tier 2 (Android) | Tier 3 (PC HD) | Key Visual Details |
+|---|---|---|---|---|---|---|
+| ANIM_IDLE | 72 ticks (loop) | 2 frames | 4 frames | 6 frames | 8 frames | Gentle chest breath, subtle tunic/cloak sway, occasional eye blink. |
+| ANIM_WALK_N/S/E | 12 ticks / tile | 4 frames | 6 frames | 8 frames | 12 frames | Smooth stride + 1-px (Tier 1) / 4-px (Tier 3) rhythmic shoulder bob; crisp foot placement. |
+| ANIM_DASH | 6 ticks / tile | 2 frames | 4 frames | 6 frames | 8 frames | Forward lean + trailing dust cloud + brief 1-frame motion afterimage on Tier 2/3. |
+| ANIM_SWORD_1 (Quick Slash) | 12 ticks | 3 frames | 5 frames | 8 frames | 12 frames | 2-tick windup → 2-tick crisp white smear arc → lunge follow-through. |
+| ANIM_SWORD_2 (Cross Cut) | 13 ticks | 3 frames | 5 frames | 8 frames | 12 frames | Reverse torso twist → golden-tinted sweeping smear arc → blade recovery. |
+| ANIM_SWORD_3 (Relic Finisher) | 20 ticks | 4 frames | 7 frames | 10 frames | 16 frames | Deep crouch anticipation → explosive 2-tile thrust or 360° spin arc + spark burst. |
+| ANIM_PICKAXE_DIG | 16 ticks | 3 frames | 6 frames | 8 frames | 12 frames | High overhead raise (anticipation) → rapid snap downward strike → recoil bounce. |
+| ANIM_STAIRS_CLIMB | 16 ticks / tile | 2 frames | 4 frames | 6 frames | 8 frames | Elevated knee-lift cycle matching slower stair climb cadence. |
+| ANIM_DRINK_SOUP | 90 ticks | 2 frames | 4 frames | 6 frames | 8 frames | Raising warm steaming clay bowl, rising steam particles, satisfied wipe + buff aura flash. |
+| ANIM_DOWNED | 60 ticks (loop) | 2 frames | 3 frames | 4 frames | 6 frames | Kneeling/collapsed pose with slow pulsing beacon ring visible through darkness. |
+| ANIM_REVIVE_CHANNEL | 120 ticks | 2 frames | 4 frames | 6 frames | 8 frames | Kneeling beside teammate with rising emerald healing motes circling both players. |
+6.3 Combat Weight & "Liquid Feel" Micro-Polish
+Even more than raw frame counts, four micro-techniques make 60 FPS pixel combat feel truly AAA:
+ * Smear Frames (Zero Stiff Sticking): A sword never teleports from pose A to pose B. During active hitbox frames (anim_phase 48..144), the tool overlay renders a wide, tapering crescent smear arc (white core, steel-blue or gold trailing edge) spanning 140° across the strike zone.
+ * 3-Frame Hitstop (hitstop_ticks = 3): On landing a blade hit or shattering a rock, both attacker and target freeze animation for 50 ms while particles continue moving—giving every strike physical crunch.
+ * 2-Frame Impact Flash & Micro-Shake: Struck enemies flash pure Palette Index 15 (crisp white) for 2 frames (33 ms), emit 4–8 directional spark pixels, and nudge the local viewport camera by ±2 logical pixels for 4 frames synced to AudioVisSync.impact_flash.
+ * Grid-Turn Dust & Grass Rustle: Executing a buffered 90° turn while sprinting kicks up a tiny 3-frame ground dust puff; stepping onto tall village grass tiles triggers a 4-frame blade-parting rustle animation directly under the feet.
+7. UI, HUD, Dialogue & Multi-Screen Ergonomics
+7.1 Zero-Clutter HUD Adaptation Across Screens
+HUD widgets sit strictly inside the outer corners using crisp, high-contrast framed pixel icons so the center playfield always stays completely open:
+| Screen Mode | Viewport Size | Visible HUD Elements |
+|---|---|---|
+| Full-Screen (Tier 1 / 2 / 3) | 320×240 to 4K | Top-Left: Classic segmented Hearts (6–12 half-heart precision) + Active Soup Buff icon. Top-Right: Compact Stone Clock Dial (06:00–00:00 sun/moon arc) + Gem Counter. Bottom-Right: Minimal A [Sword] / B [Pickaxe] context badges. |
+| 4-Way Split-Screen | 4 × (160×120) (or 4× 960×540 on PC) | Minimalist Per-Quadrant HUD: Compact Hearts bar (top-left of each quadrant), small Soup/Tool icon (bottom-left), and one shared central Stone Clock Emblem placed directly at the intersection of the 4 viewport divider lines (x=160, y=120)—saving huge screen real estate! |
+| Smartwatch (Tier 0) | 128×128 (7×7 tiles) | Ultra-clean curved/top-edge mini Hearts strip + single pulsing corner indicator when Midnight approaches or a Stalker enters HUNT. All menus open as clean full-screen 3-row lists. |
+7.2 Classic Zelda Dialogue Box (Clean, Zero Chatter)
+ * Framed in dark carved stone with thin gold corner filigree (80% opacity background box anchored cleanly at the bottom of the active viewport).
+ * Optional Bust Portrait: On full-screen viewports (Tier 1–3), a crisp, static expressive 32×32 (Tier 1) or 128×128 (Tier 3) pixel portrait of the speaking villager (Neutral, Smiling, Urgent, Thinking) sits cleanly in the left frame—zero artificial mouth-flapping (consistent with docs/03_SYNTH_SPEC.md v2.0).
+ * Typewriter Reveal: Prints smoothly at 45 characters/second (pressing A finishes the line instantly; pressing A again advances with a single soft harp/woodblock confirm and a gently bobbing golden diamond cursor).
+ * Pixel Typography:
+   * Tier 0 & Tier 1: Hand-tuned 5×7 crisp pixel bitmap font (with 1-px dark drop shadow for instant legibility over bright grass or dark stone; entire ASCII set fits in 640 bytes of ROM).
+   * Tier 2 & Tier 3: Crisp 12×16 / 24×32 ancient serif pixel font keeping classic adventure character.
+7.3 AudioVisSync Reactive Visual Hooks
+During Pass 3, mod_gfx reads the 8-byte AudioVisSync struct published by mod_audio:
+ * water_swell (0..255): Advances riverbank shore foam palette cycling in exact lockstep with rolling water audio.
+ * stalker_heartbeat (0..255): Pulses a subtle, semi-transparent dark-crimson vignette strictly in the four outer corners of any viewport where a Stalker is actively in HUNT state—never obstructing center visibility.
+ * beat_pulse & bass_energy: Gently modulates dungeon torch glow intensity and ancient temple rune shimmer.
+ * impact_flash: Triggers directional camera micro-shake and Hit 3 white rim-flash.
+8. The .rpak Asset Pipeline & Compiler Tool (tools/rpak_packer)
+Artists never hand-convert PNGs into C byte arrays. A lightweight, deterministic command-line compiler (tools/rpak_packer, written in portable C99) builds all 4 tier packs automatically during make assets.
+8.1 Source-to-Binary Workflow
+assets_src/
+├── manifest.json             # Maps semantic_id -> file paths, anchor, frame_count, fallback_id
+├── palettes/                 # Master .pal / .png 16-color palettes (Day, Dusk, Night, Tunics)
+├── tier1_16px/               # Hand-crafted 16x16 / 16x24 master GBA-grade PNGs (strict <=16 colors)
+├── tier2_32px/               # Hand-crafted 32x32 / 32x48 enhanced Android PNGs
+└── tier3_64px/               # Hand-crafted 64x64 / 64x96 PC HD PNGs + optional _normal.png maps
+        │
+        ▼  [ tools/rpak_packer --tier 0..3 ]
+        ├──> build/assets_tier0.rpak   (~180 KB total — Watch)
+        ├──> build/assets_tier1.rpak   (~450 KB total — JioPhone / Weak TV / STB)
+        ├──> build/assets_tier2.rpak   (~4.5 MB total — Android / Mid TV)
+        ├──> build/assets_tier3.rpak   (~18 MB total — PC Master Edition)
+        └──> src/assets/asset_ids.h    (Auto-generated C99 enum of every semantic_id!)
+
+8.2 Exact .rpak Binary Container Structs (Little-Endian)
+#define RPAK_MAGIC 0x4B415052U // "RPAK"
+
+typedef enum {
+    PIXFMT_4BPP_INDEXED = 0,   // Tier 0 & Tier 1 (2 pixels per byte; color 0 transparent)
+    PIXFMT_8BPP_INDEXED = 1,   // Tier 2 (1 byte per pixel; 256-color palette)
+    PIXFMT_RGBA8888     = 2,   // Tier 2 / Tier 3 full-color HD
+    PIXFMT_RGBA_NORMAL  = 3    // Tier 3 HD albedo + tangent-space normal map pair
+} RpakPixelFormat;
+
+// 32-byte File Header
+typedef struct __attribute__((packed)) {
+    uint32_t magic;            // RPAK_MAGIC
+    uint16_t format_version;   // 1
+    uint8_t  quality_tier;     // 0, 1, 2, or 3
+    uint8_t  base_tile_px;     // 16, 32, or 64
+    uint16_t asset_count;      // Total semantic entries sorted ascending by semantic_id
+    uint16_t palette_count;    // Total 16-color/256-color palette banks included
+    uint32_t palette_offset;   // Byte offset to Palette Table
+    uint32_t payload_offset;   // Byte offset to compressed sprite/tile frames
+    uint32_t payload_size;
+    uint32_t header_crc32;
+    uint32_t payload_crc32;
+} RpakHeader;
+
+// 24-byte Asset Directory Entry (Supports O(log N) binary lookup + frame-level streaming)
+typedef struct __attribute__((packed)) {
+    uint16_t semantic_id;      // Matches enum in asset_ids.h
+    uint16_t fallback_id;      // Guaranteed present ID if optional cosmetic omitted on Tier 0
+    uint16_t width_px;         // Single frame width
+    uint16_t height_px;        // Single frame height
+    uint8_t  anchor_x;         // Foot-center anchor X
+    uint8_t  anchor_y;         // Foot-center anchor Y
+    uint8_t  frame_count;      // 1..32 frames for this tier (mapped via anim_phase 0..255)
+    uint8_t  pixel_format;     // RpakPixelFormat
+    uint8_t  default_palette;  // Default palette index
+    uint8_t  compression;      // 0=Raw, 1=RLE4 (ultra-fast on Tier 0/1), 2=LZ4 (Tier 2/3)
+    uint16_t flags;            // bit 0: has_palette_cycle, bit 1: y_sort_tall, bit 2: flip_east_to_west
+    uint32_t frame_table_off;  // Offset to array of uint32_t frame_offsets[frame_count]
+    uint32_t unpacked_frame_sz;// Exact byte size of ONE decompressed frame (for LRU cache slot sizing)
+} RpakEntry;
+
+8.3 On-Demand Frame-Level Compression & Automated Build Validation
+ * Per-Frame Independent Compression: Each animation frame inside an RpakEntry is compressed independently using RLE4 (a 25-line C99 decoder achieving 40–65% compression on 4bpp pixel art with zero scratch RAM) on Tier 0/1, or LZ4 on Tier 2/3. When mod_assets suffers a cache miss on Frame 5 of a 12-frame sword slash, it seeks directly to frame_offsets[5] and unpacks only Frame 5 (192 bytes) into the 64 KB LRU Sprite Cache—never decompressing the whole sheet!
+ * Hard Compile-Time Guardrails in rpak_packer: The build immediately fails with a clear error message if:
+   * Any Tier 0 or Tier 1 PNG contains more than 16 unique colors (including transparency).
+   * Any sprite violates its tier's even-width requirement (width_px % 2 == 0 for clean 4bpp byte packing).
+   * Any semantic_id referenced in manifest.json lacks a valid fallback_id on Tier 0/1.
+   * Any single decompressed Tier 1 frame exceeds the LRU cache slot limit.
+All four Phase 0 master specifications (01_GDD.md, 02_ENGINE_SPEC.md, 03_SYNTH_SPEC.md v2.0, and 04_ART_AND_ANIM.md) are now complete and cross-checked. Every gameplay mechanic, memory byte, networking edge case, musical fade, and pixel pipeline rule is locked in and ready to translate directly into pure ISO C99 code.
+````
+
+### ASSISTANT (Verbatim)
+
+````markdown
+All five master specifications are now stored in the repository and cross-audited—no stub code written yet, and nothing stored in the Antigravity brain directory.
+
+### Files Added & Pushed
+- [docs/02_ENGINE_SPEC.md](file:///home/antigravity/zaid-asim/Stormofkings/docs/02_ENGINE_SPEC.md) — Bare-metal modular C99 engine, arenas, VTables, `.rpak`, TLV A/B persistence, BFS flow-field, and `hal.h`.
+- [docs/03_SYNTH_SPEC.md](file:///home/antigravity/zaid-asim/Stormofkings/docs/03_SYNTH_SPEC.md) — Procedural C99 DSP synth v2.0 (FM, Karplus-Strong, SVF, 4-stage organic fades, ambience, `AudioVisSync`, zero villager voices).
+- [docs/04_ART_AND_ANIM.md](file:///home/antigravity/zaid-asim/Stormofkings/docs/04_ART_AND_ANIM.md) — Multi-tier pixel art, 16-color hue-shifted palettes, 60 FPS normalized animations, modular layering, and `.rpak` packer spec.
+- [docs/SPEC_SUITE_AUDIT.md](file:///home/antigravity/zaid-asim/Stormofkings/docs/SPEC_SUITE_AUDIT.md) — Full cross-spec audit reconciling all 5 documents (`01_GDD.md` through `05_AI_RULES_AND_GUARDRAILS.md`).
+- [logs/chat_transcript.md](file:///home/antigravity/zaid-asim/Stormofkings/logs/chat_transcript.md) & [logs/action_log.md](file:///home/antigravity/zaid-asim/Stormofkings/logs/action_log.md) — Verbatim Turn 3 log and high-level rationale.
+
+### Critical Issues Caught Before Writing Code
+Full details are in [docs/SPEC_SUITE_AUDIT.md](file:///home/antigravity/zaid-asim/Stormofkings/docs/SPEC_SUITE_AUDIT.md), including:
+1. **`RoomInstance` blows RAM ceilings as drafted:** `tiles[64*64]` (`16 KB`) + `flow_dist[48*48]` (`2.3 KB`) ≈ `18.7 KB/room` → `4` rooms = **`74.8 KB`** (exceeds `SessionArena = 54 KB`), and `16` server rooms = **`299 KB`** (exceeds headless `≤ 128 KB`). We should split static ROM bases + compact mutable deltas / typed dungeon slots (`48×48`).
+2. **`soft_clip_q15()` overflows `int16_t` at `x = 32767`:** returns `32768` → wraps to `-32768` (speaker pop). Needs clamping and well-defined integer math.
+3. **`engine_fm_step()` signed left-shift UB:** `<< 9` / `<< 11` on potentially negative `int32_t` values fails UBSan under ISO C99; cast to `uint32_t` before shifting.
+4. **`room_rebuild_flow_field()` OOB & elevation gaps:** `flow_dist` is `48×48` while `tiles` is `64×64`, needs bounds checks (`width*height <= 2304`, `tail < 2304`), `elevation_z`/stairs checks, and `-Wconversion` casts.
+5. **`engine_step_frame()` `alpha` wraparound:** if `MAX_CATCHUP_TICKS` hits, `accumulator_us` can exceed `SIM_TICK_US`, wrapping `uint8_t alpha`.
+6. **`.rpak` entry size mismatch:** `02_ENGINE_SPEC.md` says 16 B, while `04_ART_AND_ANIM.md` defines 24 B (with `frame_table_off` + `unpacked_frame_sz` for per-frame streaming). Use the 24 B layout with explicit Little-Endian readers (no `__attribute__((packed))`).
+7. **Other verified sizes:** `TileCell` = `4 B` (exact), `Actor` = `32 B` (16 B headroom under `48 B`), `AudioVisSync` = `8 B`, `RpakHeader` = `32 B`, Tier 1 audio = `~22 KB` (10 channels per `03_SYNTH_SPEC.md` v2.0).
+
+### Ready for Phase 1
+All 5 specs are now locked and pushed to `origin/main`. Before starting the first vertical C99 module (e.g., `src/core/engine_types.h` + `hal.h` + `src/core/mod_flowfield.c` with strict C99 + ASan/UBSan tests), let me know:
+1. Which module you want to build first, and
+2. Your preference for **Generic Villagers** (count/cap, ambient vs interactable, and whether they yield/pass through players on narrow tiles).
+````
