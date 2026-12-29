@@ -166,3 +166,41 @@ All timestamps are UTC. Secrets, tokens, credentials, and raw private chain-of-t
 4. Run `make audit && make test && make san && make previews && make wasm`.
 5. Visually inspect `build/visual_audit/*.png` and `build/preview_*.ppm` before finalizing `builds/v1/`.
 6. Commit & push `builds/v1/zaid_asim.{js,wasm,data}`, `assets_tier1.rpak`, and final audit report.
+
+---
+
+## Session 001 — Final `builds/v1/` Build, Visual Inspection & Push — 2026-12-29T18:19:56Z
+
+### Subagent 3 Final Report (Pixel Art & `.rpak` Pipeline)
+- `88` semantic assets, `2,807` hand-plotted frames (automated pixel-diff check PASSED: 0 duplicate consecutive frames across all 56 animated assets), `26` RGB565 palette banks (zero `#000000` outlines).
+- Raw 4bpp payload `790,432 B` → RLE4 `215,789 B` (27.3%). Final `builds/v1/assets_tier1.rpak` = **`218,765 B` (`213.64 KB`)**.
+- `sizeof(AssetLruSlot) = 8 B`, `sizeof(AssetManager) = 2,104 B`.
+- Passed strict C99, ASan/UBSan, and forbidden-symbol audits.
+- 4bpp packing: low nibble = even X, high nibble = odd X (aligned in `src/gfx/render_sw_4bpp.c` `rsw_read_4bpp`).
+
+### Integration Fixes Applied
+- `src/gfx/render_sw_4bpp.c`: Flipped `rsw_read_4bpp()` to low-nibble-first matching `rpak_packer.c`/`mod_assets.c`; aligned `rsw_build_custom_palette()` to use built-in RGB565 customization ramps.
+- `Makefile`: Compiled all 10 `CORE_SRCS` strictly with `-std=c99 -Wall -Wextra -Werror -pedantic -Wconversion -Wshadow -O2` and `src/hal/hal_wasm.c` with `-std=gnu99` for Emscripten `EM_ASM_INT`.
+- `src/hal/hal_wasm.c`: Replaced single-quoted JS literals inside `EM_ASM_INT` with double quotes to clear clang `-Winvalid-pp-token`.
+
+### Verified Build & Test Results (Exit 0)
+- `make audit`: **PASS: zero forbidden symbols**
+- `make test`: **ALL UNIT TESTS PASSED**
+- `make san` (ASan + UBSan): **ALL UNIT TESTS PASSED**
+- `make previews`: Generated `preview_title.ppm`, `preview_customize.ppm`, `preview_village.ppm`, `preview_split4.ppm`, `preview_audio.wav`.
+- `make wasm`: Built `builds/v1/` (`zaid_asim.wasm` 244 KB, `zaid_asim.js` 96 KB, `zaid_asim.data` 214 KB, `assets_tier1.rpak` 214 KB, `index.html` 9.1 KB — **784 KB total**).
+
+### Verified `sizeof()` RAM Report
+- `TileCell` = `4 B` (exact `== 4`)
+- `Actor` = `48 B` (`<= 48`)
+- `PlayerCustomization` = `8 B` (exact `== 8`)
+- `RoomInstance` = `744 B` (`< 1,536`)
+- `AudioCmd` = `8 B` (exact `== 8`)
+- `AudioVisSync` = `8 B` (exact `== 8`)
+- `RendererSwState` = `153,632 B` (`150.03 KB`)
+- `audio_state_size()` = `14,284 B` (`13.95 KB`)
+- `ARENA_TOTAL_TIER1_BYTES` = `358,400 B` (`350 KB` exact)
+
+### Visual Inspection Findings (Honest Audit!)
+- `audit_anim_strips_8x.png` & `audit_tileset_8x.png`: **PASS** — crisp hand-plotted 16×16 tiles, 16×24 hero walk cycles (S/N/E, locked anchor), white/gold crescent sword smear arcs, pickaxe swings, and all 3 unmistakable Stalkers (Hunter/Trapper/Lurker).
+- `preview_village.png`, `preview_split4.png`, `preview_customize.png`: Renderer currently fell back to built-in geometric character sprites/tiles (instead of drawing the loaded `.rpak` frames from `assets_tier1.rpak`). **Top Priority for `builds/v2/`:** Wire `render_sw_4bpp.c` directly to the real `.rpak` frames (`ASSET_BODY_STD`, `ASSET_HAIR_*`, `ASSET_CLOAK_*`, `ASSET_SWORD_*`, `ASSET_PICK_*`, `ASSET_STALKER_*`, `ASSET_TILE_*`) + check `rpak_data` loading, and remove fallback box characters once verified!

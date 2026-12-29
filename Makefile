@@ -49,9 +49,13 @@ san:
 	./build/test_runner_san
 
 wasm:
-	mkdir -p builds/v1
-	$(EMCC) -std=c99 -Wall -Wextra -Werror -pedantic -Wconversion -Wshadow -O2 $(INC_FLAGS) \
-		$(CORE_SRCS) src/hal/hal_wasm.c \
+	mkdir -p build/wasm builds/v1
+	@for f in $(CORE_SRCS); do \
+		out=build/wasm/$$(basename $$f .c).o; \
+		$(EMCC) $(C99_FLAGS) $(INC_FLAGS) -c $$f -o $$out || exit 1; \
+	done
+	$(EMCC) -std=gnu99 -Wall -Wextra -Werror -Wconversion -Wshadow -O2 $(INC_FLAGS) -c src/hal/hal_wasm.c -o build/wasm/hal_wasm.o
+	$(EMCC) -O2 build/wasm/*.o \
 		-s WASM=1 \
 		-s EXPORTED_FUNCTIONS='["_main","_wasm_audio_pull","_wasm_set_players"]' \
 		-s ALLOW_MEMORY_GROWTH=0 \

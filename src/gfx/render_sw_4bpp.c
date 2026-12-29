@@ -479,7 +479,7 @@ void render_sw_rect_border_clip(
 
 static uint8_t rsw_read_4bpp(const uint8_t *row, uint16_t sx) {
     uint8_t byte_val = row[sx >> 1];
-    return ((sx & 1U) == 0U) ? (uint8_t)((byte_val >> 4) & 0x0FU) : (uint8_t)(byte_val & 0x0FU);
+    return ((sx & 1U) == 0U) ? (uint8_t)(byte_val & 0x0FU) : (uint8_t)((byte_val >> 4) & 0x0FU);
 }
 
 void render_sw_blit_4bpp_clip(
@@ -642,9 +642,6 @@ static void rsw_build_custom_palette(
 
     out_pal[0] = 0x0000U;
     out_pal[1] = RSW_COL_OUTLINE_IND;
-#ifndef RELIC_RSW_STANDALONE
-    assets_get_custom_ramps(skin, hair, tunic, boots, out_pal);
-#else
     out_pal[2]  = k_skin_ramps[skin][0];
     out_pal[3]  = k_skin_ramps[skin][1];
     out_pal[4]  = k_skin_ramps[skin][2];
@@ -655,7 +652,6 @@ static void rsw_build_custom_palette(
     out_pal[9]  = k_boots_ramps[boots][0];
     out_pal[10] = k_boots_ramps[boots][1];
     out_pal[11] = k_boots_ramps[boots][2];
-#endif
     /* Ensure indices 12..15 are valid metallic/highlight slots even if overridden */
     out_pal[12] = RSW_RGB(132, 144, 162);
     out_pal[13] = RSW_RGB(192, 198, 212);

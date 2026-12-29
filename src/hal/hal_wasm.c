@@ -66,7 +66,7 @@ bool hal_storage_read(const char *slot_name, uint8_t *buf, size_t max_len, size_
 #ifdef __EMSCRIPTEN__
     int n = EM_ASM_INT({
         try {
-            var key = 'zaid_asim_' + UTF8ToString($0);
+            var key = "zaid_asim_" + UTF8ToString($0);
             var b64 = window.localStorage.getItem(key);
             if (!b64) return 0;
             var bin = window.atob(b64);
@@ -98,8 +98,8 @@ bool hal_storage_write_atomic(const char *slot_name, const uint8_t *buf, size_t 
 #ifdef __EMSCRIPTEN__
     int ok = EM_ASM_INT({
         try {
-            var key = 'zaid_asim_' + UTF8ToString($0);
-            var s = '';
+            var key = "zaid_asim_" + UTF8ToString($0);
+            var s = "";
             for (var i = 0; i < $2; i++) {
                 s += String.fromCharCode(HEAPU8[$1 + i]);
             }
