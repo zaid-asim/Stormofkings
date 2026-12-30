@@ -57,18 +57,22 @@
     "*": {
       "tile": "TILE_FLOWER",
       "elev": 0
+    },
+    "C": {
+      "tile": "TILE_CHEST_CLOSED",
+      "elev": 0
     }
   },
   "grid": [
     "################",
     "#iwwwwwwwwwwwwi#",
-    "#wBwwwwwQwwwwMw#",
+    "#wBCwwwMwwwwCBw#",
     "#wwwwwwwwwwwwww#",
     "#ww*wwwwwwww*ww#",
     "#wwwwww::wwwwww#",
     "#wwwwww::wwwwww#",
-    "#wwwwwwwwwwwwww#",
-    "#wLwwwwwwwwwwLw#",
+    "#ww*wwwwQwww*ww#",
+    "#wBCwwwwwwwwCBw#",
     "#wwwwww::wwwwww#",
     "#iwwwww::wwwwwi#",
     "#######HH#######"

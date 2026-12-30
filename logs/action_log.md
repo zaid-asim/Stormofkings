@@ -379,3 +379,9 @@ All timestamps are UTC. Secrets, tokens, credentials, and raw private chain-of-t
 - **Files Modified/Added:** `src/core/engine_types.h`, `src/core/mod_sim.c`, `src/gfx/render_sw_4bpp.c`, `builds/v10/*`, `docs/media/{title,customize,village,split4}.png`, `index.html`, `logs/INDEX.md`, `logs/sessions/session_009_v10_release.md`.
 - **Commands & Exit Codes:** `make audit && make test && make san && make previews BUILD_VER=v10 && make wasm BUILD_VER=v10` → exit 0 (`builds/v10/` = `580 KB`).
 - **Rationale:** Immediately removed all animals/horse riding and all tree shadows per user instructions, and shipped Relic Shrine turn-in (`3 Relics → +1 Max Heart + 100G`), Signboard Quests, and named Blacksmith gear with live prices.
+
+## 2026-12-30 — `builds/v11/` Release (Full-Visibility Dungeons, Gym Reception + Dual Boss/PvP Arenas, 4-Player Home Beds & Stash Chests)
+- **Session:** Session 010 (`logs/sessions/session_010_v11_release.md`)
+- **Files Modified/Added:** `assets_src/maps/{gym,home}.json`, `src/core/world_maps.c`, `src/core/mod_sim.c`, `src/gfx/render_sw_4bpp.c`, `builds/v11/*`, `docs/media/{title,customize,village,split4}.png`, `index.html`, `logs/INDEX.md`, `logs/sessions/session_010_v11_release.md`.
+- **Commands & Exit Codes:** `python3 tools/map_compiler.py && make audit && make test && make san && make previews BUILD_VER=v11 && make wasm BUILD_VER=v11` → exit 0 (`builds/v11/` = `588 KB`).
+- **Rationale:** Removed dungeon eye-of-sight tunnel vision for balanced full-room visibility, redesigned `ROOM_ID_GYM` into a Reception Lobby with Left Boss Arena booking and Right Split-Screen PvP sparring, and upgraded `ROOM_ID_HOME` to 4 personal Beds + 4 private Stash Chests.

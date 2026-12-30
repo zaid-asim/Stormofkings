@@ -1029,6 +1029,25 @@ static bool sim_try_interact_tile_or_npc(EngineContext *ctx, uint8_t player_idx)
     if (map != NULL) {
         uint16_t ftid = sim_effective_tile_id(map, room, fx, fy);
         if (sim_tile_has_prop(map, room, fx, fy, TMAT_CHEST)) {
+            if (p->room_id == ROOM_ID_HOME) {
+                PlayerProfile *prof = &ctx->profiles[player_idx];
+                char smsg[96];
+                if (prof->gems_unbanked > 0U) {
+                    uint32_t total = (uint32_t)prof->gems_banked + (uint32_t)prof->gems_unbanked;
+                    prof->gems_banked = (total > 65000U) ? 65000U : (uint16_t)total;
+                    prof->gems_unbanked = 0U;
+                    ctx->save_dirty = 1U;
+                    sim_emit_audio(ctx, AUD_CMD_PLAY_SFX, SFX_GEM_PICKUP, sim_pan_for_player(ctx, player_idx), 220U, 0U);
+                    sim_copy_str(smsg, sizeof(smsg), "Stored in your chest! Vault: ");
+                } else {
+                    sim_emit_audio(ctx, AUD_CMD_UI_FEEDBACK, SFX_UI_CONFIRM, 0U, 0U, 0U);
+                    sim_copy_str(smsg, sizeof(smsg), "Personal Chest Vault: ");
+                }
+                sim_append_u32(smsg, sizeof(smsg), prof->gems_banked);
+                sim_append_str(smsg, sizeof(smsg), " Gems.");
+                sim_open_dialogue(ctx, smsg);
+                return true;
+            }
             sim_open_chest_at(ctx, player_idx, fx, fy);
             return true;
         }
@@ -1088,7 +1107,24 @@ static bool sim_try_interact_tile_or_npc(EngineContext *ctx, uint8_t player_idx)
                     sim_open_dialogue(ctx, qmsg);
                 }
             } else if (p->room_id == ROOM_ID_GYM) {
-                sim_open_dialogue(ctx, "Village Gym: Defeat 5 Guardians! Clear fast for a high score.");
+                if (fx < 10) {
+                    p->hp = p->max_hp;
+                    ctx->gym_fight_ticks = 0U;
+                    sim_spawn_gym_boss(ctx);
+                    sim_open_dialogue(ctx, "Left Arena: Boss fight booked! HP full & timer set.");
+                } else if (fx > 13) {
+                    uint8_t pi;
+                    for (pi = 0U; pi < ctx->local_players; pi++) {
+                        ctx->players[pi].hp = ctx->players[pi].max_hp;
+                    }
+                    if (ctx->local_players >= 2U) {
+                        sim_open_dialogue(ctx, "Right Arena: PvP Sparring LIVE! All HP restored.");
+                    } else {
+                        sim_open_dialogue(ctx, "Right Arena: Set 2-4 Players in Menu for PvP Arena!");
+                    }
+                } else {
+                    sim_open_dialogue(ctx, "Gym Lobby: Left = Boss Fight | Right = Multiplayer PvP.");
+                }
             } else if (p->room_id == ROOM_ID_COMMUNITY) {
                 sim_open_dialogue(ctx, "Community Hall: Gather with villagers and plan your delve.");
             } else {
@@ -1361,6 +1397,36 @@ static void sim_try_sword_hit_enemies(EngineContext *ctx, uint8_t player_idx, ui
         sim_emit_audio(ctx, AUD_CMD_PLAY_SFX, SFX_HIT_IMPACT,
                        sim_pan_for_player(ctx, player_idx), 230U, 0U);
         sim_apply_noise(ctx, p->room_id, p->tile_x, p->tile_y, nrad);
+    }
+
+    /* Multiplayer Split-Screen PvP Sparring inside Gym Right Arena Wing (x >= 13) */
+    if (p->room_id == ROOM_ID_GYM && p->tile_x >= 13 && ctx->local_players >= 2U) {
+        uint8_t oi;
+        for (oi = 0U; oi < ctx->local_players; oi++) {
+            Actor *op = &ctx->players[oi];
+            if (oi == player_idx || (op->actor_flags & AFLAG_ACTIVE) == 0U ||
+                op->room_id != ROOM_ID_GYM || op->tile_x < 13 || op->invuln_ticks > 0U) {
+                continue;
+            }
+            if (sim_coord_in_sword_arc(p->tile_x, p->tile_y, dx, dy,
+                                       op->tile_x, op->tile_y, is_spin, is_thrust)) {
+                op->invuln_ticks = 45U;
+                op->hit_flash_ticks = HIT_FLASH_TICKS;
+                op->hitstop_ticks = HITSTOP_TICKS_DEFAULT;
+                p->hitstop_ticks = HITSTOP_TICKS_DEFAULT;
+                sim_burst_particles(ctx, ROOM_ID_GYM, 1U, op->tile_x, op->tile_y, 6U);
+                sim_emit_audio(ctx, AUD_CMD_PLAY_SFX, SFX_HIT_IMPACT,
+                               sim_pan_for_player(ctx, oi), 220U, 0U);
+                if (op->hp > dmg) {
+                    op->hp = (uint8_t)(op->hp - dmg);
+                } else {
+                    op->hp = op->max_hp;
+                    p->hp  = p->max_hp;
+                    sim_emit_audio(ctx, AUD_CMD_TRIGGER_FANFARE, 2U, 0U, 0U, 0U);
+                    sim_open_dialogue(ctx, "Arena KO! Both duelists restored to full HP.");
+                }
+            }
+        }
     }
 }
 

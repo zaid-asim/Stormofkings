@@ -3901,25 +3901,15 @@ static void rsw_render_single_viewport(
                 int32_t dx = tx - pl_tx;
                 int32_t dy = ty - pl_ty;
                 int32_t d2 = dx * dx + dy * dy;
-                bool in_bounds = (tx >= 0 && ty >= 0 && tx < (int32_t)room->width && ty < (int32_t)room->height);
-                uint32_t idx = in_bounds ? ((uint32_t)ty * (uint32_t)room->width + (uint32_t)tx) : 9999U;
-                bool explored = in_bounds && (idx < 2304U) && rsw_bitset_get(room->explored, idx, 2304U);
-
-                if (d2 > torch_r2) {
-                    if (!explored) {
-                        continue; /* Unexplored = dark indigo-charcoal (cleared above) */
-                    }
-                    dimmed_fog = true;
-                    lum = 124U; /* Crisp atmospheric explored memory */
-                    tile_tint = RSW_RGB(28, 30, 56);
-                    tile_tstr = 28U;
-                } else if (d2 > (torch_r - 2) * (torch_r - 2)) {
-                    lum = 205U;
+                /* Balanced Zelda-style full visibility: zero dark tunnel clipping */
+                if (d2 <= (torch_r - 2) * (torch_r - 2)) {
+                    lum = 255U;
                     tile_tint = RSW_COL_TORCH_WARM;
-                    tile_tstr = 14U;
+                    tile_tstr = 20U;
                 } else {
-                    tile_tint = RSW_COL_TORCH_WARM;
-                    tile_tstr = 22U;
+                    lum = 220U;
+                    tile_tint = RSW_RGB(54, 48, 68);
+                    tile_tstr = 14U;
                 }
             }
 
@@ -4024,21 +4014,15 @@ static void rsw_render_single_viewport(
                     int32_t dx = tx - pl_tx;
                     int32_t dy = ty - pl_ty;
                     int32_t d2 = dx * dx + dy * dy;
-                    bool in_bounds = (tx >= 0 && ty >= 0 && tx < (int32_t)room->width && ty < (int32_t)room->height);
-                    uint32_t idx = in_bounds ? ((uint32_t)ty * (uint32_t)room->width + (uint32_t)tx) : 9999U;
-                    bool explored = in_bounds && (idx < 2304U) && rsw_bitset_get(room->explored, idx, 2304U);
-                    if (d2 > torch_r2) {
-                        if (!explored) {
-                            continue;
-                        }
-                        dimmed_fog = true;
-                        lum = 124U;
-                        tile_tint = RSW_RGB(28, 30, 56);
-                        tile_tstr = 28U;
-                    } else {
-                        lum = (d2 > (torch_r - 2) * (torch_r - 2)) ? 205U : 255U;
+                    (void)torch_r2;
+                    if (d2 <= (torch_r - 2) * (torch_r - 2)) {
+                        lum = 255U;
                         tile_tint = RSW_COL_TORCH_WARM;
-                        tile_tstr = (d2 > (torch_r - 2) * (torch_r - 2)) ? 14U : 22U;
+                        tile_tstr = 20U;
+                    } else {
+                        lum = 220U;
+                        tile_tint = RSW_RGB(54, 48, 68);
+                        tile_tstr = 14U;
                     }
                 }
 
@@ -4102,7 +4086,7 @@ static void rsw_render_single_viewport(
         if (is_dungeon && i != vp->player_id) {
             int32_t dx = (int32_t)a->tile_x - pl_tx;
             int32_t dy = (int32_t)a->tile_y - pl_ty;
-            if (dx * dx + dy * dy > torch_r2) { continue; }
+            (void)dx; (void)dy; /* Full visibility: no eye-of-sight actor culling */
         }
         rsw_actor_world_pos(a, &wx, &wy);
         {
@@ -4128,7 +4112,7 @@ static void rsw_render_single_viewport(
         if (is_dungeon) {
             int32_t dx = (int32_t)a->tile_x - pl_tx;
             int32_t dy = (int32_t)a->tile_y - pl_ty;
-            if (dx * dx + dy * dy > torch_r2) { continue; }
+            (void)dx; (void)dy; /* Full visibility: no eye-of-sight actor culling */
         }
         rsw_actor_world_pos(a, &wx, &wy);
         {
@@ -4153,7 +4137,7 @@ static void rsw_render_single_viewport(
         if (is_dungeon) {
             int32_t dx = (int32_t)a->tile_x - pl_tx;
             int32_t dy = (int32_t)a->tile_y - pl_ty;
-            if (dx * dx + dy * dy > torch_r2) { continue; }
+            (void)dx; (void)dy; /* Full visibility: no eye-of-sight actor culling */
         }
         rsw_actor_world_pos(a, &wx, &wy);
         {
@@ -4177,7 +4161,7 @@ static void rsw_render_single_viewport(
         if (is_dungeon) {
             int32_t dx = (int32_t)lp->tile_x - pl_tx;
             int32_t dy = (int32_t)lp->tile_y - pl_ty;
-            if (dx * dx + dy * dy > torch_r2) { continue; }
+            (void)dx; (void)dy; /* Full visibility: no eye-of-sight actor culling */
         }
         {
             int32_t wy = (int32_t)lp->tile_y * TILE_UNITS + 200;
@@ -4201,7 +4185,7 @@ static void rsw_render_single_viewport(
         if (is_dungeon) {
             int32_t dx = (int32_t)tr->tile_x - pl_tx;
             int32_t dy = (int32_t)tr->tile_y - pl_ty;
-            if (dx * dx + dy * dy > torch_r2) { continue; }
+            (void)dx; (void)dy; /* Full visibility: no eye-of-sight actor culling */
         }
         {
             int32_t wy = (int32_t)tr->tile_y * TILE_UNITS + 160;
