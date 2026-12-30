@@ -238,3 +238,20 @@ All timestamps are UTC. Secrets, tokens, credentials, and raw private chain-of-t
 - Modified `index.html`, `Makefile`
 - Created `logs/sessions/session_002_v2_mobile_and_rpak.md`
 - Updated `logs/INDEX.md`, `logs/action_log.md`
+
+---
+
+## Session 002 — Turn 2 — 2026-12-30T05:33:32Z–05:36:30Z (GitHub Pages Fix, Repo Decoration & Mobile Controls Hardening)
+
+### Commands Executed
+- `gh api repos/zaid-asim/Stormofkings/pages` → `404 Not Found` (root cause).
+- `gh api -X POST repos/zaid-asim/Stormofkings/pages` (`branch: main`, `path: /`) → enabled with `https_enforced: true`, verified `status: "built"`.
+- `gh repo edit zaid-asim/Stormofkings` → set description, homepage URL, and 8 topics.
+- Subagent 1 (`Repo README & Media Engineer`): generated `docs/media/{title,customize,village,split4,anim_strips,tileset}.png` and `README.md` (`323,290 B` total).
+- Subagent 2 (`Mobile Controls & Pages Auditor`): verified relative paths, `.nojekyll`, `node --check`, and flagged 4 mobile edge cases.
+- Patched all 4 edge cases in `builds/v2/index.html`; re-verified `node --check` exit `0`.
+
+### Files Created / Modified
+- Created `README.md`, `docs/media/{title,customize,village,split4,anim_strips,tileset}.png`
+- Modified `builds/v2/index.html`
+- Updated `logs/sessions/session_002_v2_mobile_and_rpak.md`, `logs/action_log.md`

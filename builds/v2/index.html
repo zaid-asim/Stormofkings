@@ -23,6 +23,7 @@
       box-sizing: border-box;
       user-select: none;
       -webkit-user-select: none;
+      -webkit-touch-callout: none;
       -webkit-tap-highlight-color: transparent;
     }
     html, body {
@@ -312,7 +313,7 @@
       body.touch-on .stage {
         order: 2;
         height: 100%;
-        padding: 2px 6px;
+        padding: 2px 6px calc(38px + var(--safe-b));
       }
       body.touch-on canvas#game {
         width: auto;
@@ -513,6 +514,16 @@
 
       window.addEventListener('blur', function() {
         kbKeys.fill(0);
+        if (typeof dpadPointerId !== 'undefined') dpadPointerId = null;
+        if (typeof setDpadDir === 'function') setDpadDir(0);
+        if (typeof activeBtnPointers !== 'undefined') {
+          activeBtnPointers.forEach(function(info) { info.btn.classList.remove('pressed'); });
+          activeBtnPointers.clear();
+        }
+        touchBtnBits = 0;
+        if (typeof stopDash === 'function') stopDash();
+        if (typeof dashPointerId !== 'undefined') dashPointerId = null;
+        if (typeof btnDash !== 'undefined' && btnDash) btnDash.classList.remove('pressed');
         syncKeys();
       });
 
@@ -616,6 +627,7 @@
       }
       dpad.addEventListener('pointerup', releaseDpad);
       dpad.addEventListener('pointercancel', releaseDpad);
+      dpad.addEventListener('lostpointercapture', releaseDpad);
 
       /* Multi-touch Safe Action Buttons */
       var activeBtnPointers = new Map();
@@ -655,6 +667,7 @@
         };
         btn.addEventListener('pointerup', release);
         btn.addEventListener('pointercancel', release);
+        btn.addEventListener('lostpointercapture', release);
       });
 
       /* Dedicated DASH Button: clean tap -> release -> tap pulse on current/last facing direction */
@@ -711,7 +724,7 @@
 
         dashTimers.push(setTimeout(function() {
           dashDirBit = dir;
-          if (savedTouch === dir && dpadPointerId !== null) {
+          if (savedTouch === dir && touchDirBit === 0 && dpadPointerId !== null) {
             touchDirBit = dir;
           }
           syncKeys();
@@ -736,6 +749,7 @@
       }
       btnDash.addEventListener('pointerup', releaseDash);
       btnDash.addEventListener('pointercancel', releaseDash);
+      btnDash.addEventListener('lostpointercapture', releaseDash);
 
       /* Topbar Actions */
       document.querySelectorAll('button[data-p]').forEach(function(btn) {

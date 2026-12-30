@@ -77,3 +77,56 @@ You can play **`v2`** live in your browser on mobile or desktop via GitHub Pages
 2. For **`builds/v3/`**, do you want us to prioritize: (a) fixing the 3 visual polish notes above + softening cobblestone contrast, (b) adding Village Gym Boss 1 (`Stone Warden`), or (c) adding House Customization & Soup Pavilion shop UI?
 3. When you switch to another AI or session, just point it to `AGENTS.md`, `logs/INDEX.md`, and `logs/sessions/session_002_v2_mobile_and_rpak.md` — everything is synced in Git.
 ````
+
+---
+
+## Session 002 — Turn 2 — 2026-12-30T05:33:32Z
+
+### USER (Verbatim)
+
+````text
+404. There exists none page like this. Can you please verify? Maybe there's some problem in the things. Maybe there's some issue. Also, did you add mobile controls like the D-pad etc. and also see everything and upload it. And also add description and decorate all of the GitHub repo. Use sub-agents too.
+````
+
+### Actions & Findings
+- Diagnosed 404 root cause: `gh api repos/zaid-asim/Stormofkings/pages` returned `404 Not Found` (GitHub Pages was never enabled).
+- Enabled GitHub Pages via `gh api -X POST repos/zaid-asim/Stormofkings/pages` on `main` / `/` (`https_enforced: true`); verified live status **`"status":"built"`** at `https://zaid-asim.github.io/Stormofkings/`.
+- Set repository description, homepage (`https://zaid-asim.github.io/Stormofkings/`), and topics (`c99`, `webassembly`, `pixel-art`, `game-engine`, `procedural-audio`, `split-screen`, `rpg`, `retro`) via `gh repo edit`.
+- Ran 2 parallel subagents (Rule 11):
+  1. **Repo README & Media Engineer:** created `README.md` (strictly `# Zaid Asim`, zero slogans, badges, Play Now links, screenshot gallery, controls matrix, RAM budget, architecture, build commands, doc links) and 6 PNGs in `docs/media/` (`title.png`, `customize.png`, `village.png`, `split4.png`, `anim_strips.png`, `tileset.png`).
+  2. **Mobile Controls & Pages Auditor:** audited `builds/v2/index.html`, `index.html`, `.nojekyll`, and `zaid_asim.js` relative paths + `node --check`. Confirmed D-Pad/DASH/A/B/START/SEL/Touch toggle/Gamepad API/relative paths all PASS; found 4 edge-case polish items.
+- Fixed all 4 audit items in `builds/v2/index.html`:
+  1. Added `-webkit-touch-callout: none;` (iOS Safari long-press callout suppression).
+  2. Added `padding-bottom: calc(38px + var(--safe-b))` on landscape `.stage` so `SEL`/`START` never overlap canvas.
+  3. Guarded DASH timer `touchDirBit` restore with `touchDirBit === 0` so mid-pulse slides are never overwritten.
+  4. Added `lostpointercapture` listeners + full touch/dash reset on `window` `blur`.
+- Re-verified inline JS with `node --check` → exit `0`.
+
+### ASSISTANT (Verbatim)
+
+````markdown
+Found and fixed the **404** — GitHub Pages simply wasn't enabled on `zaid-asim/Stormofkings` yet (`gh api .../pages` returned `404 Not Found`). It is now enabled and **`status: "built"`** with HTTPS enforced!
+
+### Live URLs
+- **Launcher:** https://zaid-asim.github.io/Stormofkings/
+- **Latest (`v2` — Mobile Touch + Gamepad + Real `.rpak` Art):** https://zaid-asim.github.io/Stormofkings/builds/v2/index.html
+- **Archive (`v1`):** https://zaid-asim.github.io/Stormofkings/builds/v1/index.html
+
+*(Tip: if your mobile browser still shows a cached 404, do a hard refresh or open `builds/v2/index.html` directly — GitHub's CDN updates within ~1 minute of each push.)*
+
+### Repo Decorated & Audited (2 Parallel Subagents)
+- **GitHub Metadata Updated:** description, homepage (`https://zaid-asim.github.io/Stormofkings/`), and topics (`c99`, `webassembly`, `pixel-art`, `game-engine`, `procedural-audio`, `split-screen`, `rpg`, `retro`).
+- **`README.md` & `docs/media/` Created:** strictly titled `# Zaid Asim` (zero slogans), badges, Play Now links, 2×2 gameplay gallery + 8× animation & tileset sheets, Mobile/Gamepad/Keyboard controls matrix, verified Tier 1 RAM budget table, architecture overview, build commands, and doc links.
+- **Mobile Controls Verified & Hardened** ([builds/v2/index.html](file:///home/antigravity/zaid-asim/Stormofkings/builds/v2/index.html)):
+  - Confirmed **slide-to-steer virtual D-Pad**, dedicated **`DASH`** button, multi-touch safe **`A` / `B` / `START` / `SEL`**, **`Touch: Auto / On / Off`** toggle, **4P Web Gamepad API**, **Fullscreen**, and **zero broken root-relative paths** on GitHub Pages `/Stormofkings/`.
+  - Fixed all 4 edge cases caught by the auditor subagent:
+    1. Added `-webkit-touch-callout: none;` for iOS Safari.
+    2. Added bottom padding on short-landscape `.stage` so `SEL`/`START` never overlap the canvas.
+    3. Fixed `DASH` timer so sliding to a new D-Pad direction mid-pulse isn't overwritten.
+    4. Added `lostpointercapture` listeners + full touch/dash reset on `window` `blur`.
+  - Re-ran `node --check` on inline JS → **exit 0**.
+
+### Questions for Next Session (Rule 14) — **Recommended: Helium Medium**
+1. Does `https://zaid-asim.github.io/Stormofkings/builds/v2/index.html` load cleanly on your phone now, and how do the D-Pad, `DASH`, `A/B`, and landscape/portrait layout feel?
+2. For `builds/v3/`, want us to prioritize: **(a)** the 3 visual polish fixes (ground tiles under plaza torches/signpost, title screen `.rpak` torches, softer cobblestone contrast), **(b)** Village Gym Boss 1 (`Stone Warden`), or **(c)** House Customization & Soup Pavilion shop UI?
+````
