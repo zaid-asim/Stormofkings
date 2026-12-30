@@ -412,7 +412,7 @@ static const char *const s_lines_arin[4] = {
 static const char s_dlg_fenn_0[] = "The river runs clear today. You can count stones beneath the arch.";
 static const char s_dlg_fenn_1[] = "Silverback trout dart straight into shadow whenever a cloud crosses the sun.";
 static const char s_dlg_fenn_2[] = "Patience by the water teaches the same calm you need beneath the temple.";
-static const char s_dlg_fenn_3[] = "Nani Tara always asks for one fresh catch when the evening pot runs low.";
+static const char s_dlg_fenn_3[] = "Martha always asks for one fresh catch when the evening pot runs low.";
 static const char *const s_lines_fenn[4] = {
     s_dlg_fenn_0, s_dlg_fenn_1, s_dlg_fenn_2, s_dlg_fenn_3
 };
@@ -552,7 +552,7 @@ const NpcDef g_npc_defs[MAX_TOTAL_NPCS] = {
       "Bram", s_dlg_bram_0,
       s_sched_bram, { 0U, 3U, 1U, 1U, 1U, 2U, 0U, 0U } },
     { NPC_NANI_TARA, NPC_CAT_SERVICE, ROOM_ID_VILLAGE, 5U,
-      "Nani Tara", s_dlg_tara_0,
+      "Martha", s_dlg_tara_0,
       s_sched_nani_tara, { 1U, 2U, 4U, 3U, 4U, 1U, 1U, 0U } },
     { NPC_OREN, NPC_CAT_SERVICE, ROOM_ID_VILLAGE, 5U,
       "Oren", s_dlg_oren_0,
@@ -567,24 +567,24 @@ const NpcDef g_npc_defs[MAX_TOTAL_NPCS] = {
       "Lina", s_dlg_lina_0,
       s_sched_lina, { 1U, 1U, 5U, 2U, 6U, 2U, 1U, 0U } },
 
-    /* 6..11: Recruitable Dungeon Companions */
-    { NPC_ROHAN, NPC_CAT_COMPANION, ROOM_ID_VILLAGE, 5U,
-      "Rohan", s_dlg_rohan_0,
+    /* 6..11: Regular Townsfolk (former companions converted; 5-stop daily schedules) */
+    { NPC_ROHAN, NPC_CAT_TOWNSFOLK, ROOM_ID_VILLAGE, 5U,
+      "Aldric", s_dlg_rohan_0,
       s_sched_rohan, { 0U, 2U, 0U, 5U, 3U, 0U, 3U, 0U } },
-    { NPC_MIRA, NPC_CAT_COMPANION, ROOM_ID_VILLAGE, 5U,
+    { NPC_MIRA, NPC_CAT_TOWNSFOLK, ROOM_ID_VILLAGE, 5U,
       "Mira", s_dlg_mira_0,
       s_sched_mira, { 1U, 1U, 7U, 1U, 8U, 5U, 2U, 0U } },
-    { NPC_DAX, NPC_CAT_COMPANION, ROOM_ID_VILLAGE, 5U,
+    { NPC_DAX, NPC_CAT_TOWNSFOLK, ROOM_ID_VILLAGE, 5U,
       "Dax", s_dlg_dax_0,
       s_sched_dax, { 0U, 4U, 8U, 0U, 9U, 1U, 4U, 0U } },
-    { NPC_SERA, NPC_CAT_COMPANION, ROOM_ID_VILLAGE, 5U,
+    { NPC_SERA, NPC_CAT_TOWNSFOLK, ROOM_ID_VILLAGE, 5U,
       "Sera", s_dlg_sera_0,
       s_sched_sera, { 1U, 0U, 9U, 7U, 10U, 6U, 1U, 0U } },
-    { NPC_TOVIN, NPC_CAT_COMPANION, ROOM_ID_VILLAGE, 5U,
+    { NPC_TOVIN, NPC_CAT_TOWNSFOLK, ROOM_ID_VILLAGE, 5U,
       "Tovin", s_dlg_tovin_0,
       s_sched_tovin, { 0U, 3U, 10U, 4U, 11U, 2U, 2U, 0U } },
-    { NPC_YUKI, NPC_CAT_COMPANION, ROOM_ID_GYM, 5U,
-      "Yuki", s_dlg_yuki_0,
+    { NPC_YUKI, NPC_CAT_TOWNSFOLK, ROOM_ID_GYM, 5U,
+      "Rowan", s_dlg_yuki_0,
       s_sched_yuki, { 1U, 0U, 11U, 0U, 12U, 7U, 5U, 0U } },
 
     /* 12..19: Townsfolk & Story Villagers */
@@ -592,10 +592,10 @@ const NpcDef g_npc_defs[MAX_TOTAL_NPCS] = {
       "Old Jorin", s_dlg_jorin_0,
       s_sched_old_jorin, { 0U, 4U, 6U, 6U, 13U, 3U, 0U, 0U } },
     { NPC_KAVI, NPC_CAT_TOWNSFOLK, ROOM_ID_VILLAGE, 5U,
-      "Kavi", s_dlg_kavi_0,
+      "Corin", s_dlg_kavi_0,
       s_sched_kavi, { 0U, 2U, 2U, 1U, 14U, 4U, 0U, 0U } },
     { NPC_MEERA, NPC_CAT_TOWNSFOLK, ROOM_ID_VILLAGE, 5U,
-      "Meera", s_dlg_meera_0,
+      "Elara", s_dlg_meera_0,
       s_sched_meera, { 1U, 3U, 3U, 2U, 15U, 5U, 0U, 0U } },
     { NPC_SCRIBE_ARIN, NPC_CAT_TOWNSFOLK, ROOM_ID_TEMPLE, 5U,
       "Scribe Arin", s_dlg_arin_0,

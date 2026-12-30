@@ -1583,6 +1583,16 @@ static void sim_update_player(EngineContext *ctx, uint8_t idx) {
 
     p->anim_ticks++;
 
+    /* Automatic passive health regeneration (+2 HP = 1 full heart) */
+    if (p->hp > 0U && p->hp < p->max_hp &&
+        p->state != STATE_DOWNED && p->state != STATE_FAINTED) {
+        uint32_t regen_period = (p->room_id == ROOM_ID_DUNGEON_F1) ? 540U : 300U;
+        if ((p->anim_ticks % regen_period) == 0U) {
+            uint8_t next_hp = (uint8_t)(p->hp + 2U);
+            p->hp = (next_hp > p->max_hp) ? p->max_hp : next_hp;
+        }
+    }
+
     /* Downed state handling */
     if (p->state == STATE_DOWNED) {
         if (p->state_timer > 0U) {

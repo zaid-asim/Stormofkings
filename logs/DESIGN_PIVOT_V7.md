@@ -43,3 +43,34 @@
 4. Add Dungeon NPC Miners (no gems on miner-dug rock, no chests, no combat) + Dungeon Hideout Barrels (stealth + heal/use items when mobs are out of range).
 5. Expand `src/core/npc_data.c` to 8–12+ unique dialogue lines per villager (250–350+ lines, ~20–25 KB ROM, zero RAM cost).
 6. Visually inspect screenshots of every room (Village, Home, Community Center, Bridge, Dungeon, Hideout Barrel, Shop Menu) before pushing `builds/v7/`.
+
+---
+
+## 4. Final Handoff Snapshot (2026-12-30 — 3% Usage Remaining)
+
+### Completed & Applied Just Before Handoff
+- **Automatic 1-heart (`+2 HP`) HP regeneration** added in `src/core/mod_sim.c` (`300` ticks = 5 s safe rooms, `540` ticks = 9 s dungeon).
+- **All 6 former companions converted to `NPC_CAT_TOWNSFOLK`** in `src/core/npc_data.c` (all keep their 5-stop daily schedules).
+- **Classic Zelda display names updated** in `src/core/npc_data.c`: `Nani Tara → Martha`, `Rohan → Aldric`, `Yuki → Rowan`, `Kavi → Corin`, `Meera → Elara` (+ Fenn dialogue reference).
+- **Confirmed Room Status:** Only 4 rooms currently exist (`ROOM_ID_VILLAGE`, `ROOM_ID_DUNGEON_F1`, `ROOM_ID_TEMPLE`, `ROOM_ID_GYM`). **Player Home (`ROOM_ID_HOME`) and Community Center (`ROOM_ID_COMMUNITY`) do NOT exist yet** — all 11 cottage doors in `village.json` are currently unlinked.
+
+### Confirmed Dog, Cat & Farm Animal Assets Ready in `build/raw_unpacked/`
+- **Cat:** `craftpix-net-654184-main-characters-home-free-top-down-pixel-art-asset/PNG/cat_animation.png`
+- **Farm Animals (`Without_shadow/`):** `craftpix-net-291971-free-top-down-animals-farm-pixel-art-sprites/PNG/Without_shadow/` — **`Bull`, `Sheep`, `Piglet`, `Rooster`, `Chick`** (+ matching separate shadows).
+- **Dog (in Kitchen pack, check `MISSING_ASSETS.md`):** `craftpix-net-741555-free-fantasy-restaurant-kitchen-top-down-pixel-art-tileset/Assets/PNG/Dog_n_char_idle.png` (top row = standalone dog; lower rows have human+dog).
+
+### Exact Next-Session Action Plan (Recommended: **High** Tier for Big Wave!)
+1. **Enterable Player Home (`ROOM_ID_HOME`) + Community Center (`ROOM_ID_COMMUNITY`) + Village Barn:**
+   - Add `ROOM_ID_HOME` (Bed for heal/save + **Customization Mirror** moved OUT of roads!), `ROOM_ID_COMMUNITY`, and a cozy **Barn & animal pasture** in `village.json`.
+   - Transcode & spawn the **Dog, Cat, Bull, Sheep, Piglet, Rooster, Chick** into the village pasture/barn with calm idle/wander animations.
+2. **Dungeon NPC Miners & Hideout Barrels (High Tier):**
+   - Independent NPC miners in dungeons that dig rock (gems do NOT drop from miner-dug rock; miners do NOT open chests or fight mobs).
+   - Interactive **Hideout Barrels** in dungeons where players hide from out-of-range mobs to safely heal and use shop items.
+3. **Full Shop Menus & Economy (Medium Tier):**
+   - **Blacksmith** (damage, weapon tier, pickaxe speed, armor/defense customization menu — not single A-press!).
+   - **Soup / Dinner Pavilion** (food/meal menu, buffs, portable items).
+   - **Wizard / Arcane Shop** (upgrade max health, strength, stamina).
+4. **Expanded Dialogues & Real Pack Character Sprites:**
+   - Expand villager dialogues to **8–12+ unique lines each** (250–350+ lines; ~20–25 KB ROM, zero RAM cost).
+   - Re-slice clean pack character sprites (remember `Master_Idle_without_shadow.png` has baked furniture — see `docs/MISSING_ASSETS.md`).
+5. **Visual Polish Pass:** Rebuild `builds/v8/` WASM, run `make audit && make test && make san`, visually inspect every room screenshot, and push to `origin/main`.
