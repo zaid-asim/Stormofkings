@@ -414,61 +414,50 @@
         }
       }
 
-      /* Audio Bridge */
-      var btnAudio = document.getElementById('btn-audio');
+      /* Audio Bridge (2048-sample buffer, real browser sampleRate sync, bulletproof unlock) */
       window.RelicAudio = {
         ctx: null,
         node: null,
         muted: false,
-        syncedRate: 0,
+        synced: false,
         updateBadge: function() {
-          if (!btnAudio) return;
-          if (!this.ctx || this.ctx.state !== 'running') {
-            btnAudio.textContent = 'Audio: Tap';
-            btnAudio.classList.remove('active');
-          } else if (this.muted) {
-            btnAudio.textContent = 'Audio: Muted';
-            btnAudio.classList.remove('active');
+          var btn = document.getElementById('btn-audio');
+          if (!btn) return;
+          if (this.muted) {
+            btn.textContent = 'Audio: Muted';
+            btn.classList.remove('active');
+          } else if (this.ctx && this.ctx.state === 'running') {
+            btn.textContent = 'Audio: Live';
+            btn.classList.add('active');
           } else {
-            btnAudio.textContent = 'Audio: Live';
-            btnAudio.classList.add('active');
+            btn.textContent = 'Audio: Tap';
+            btn.classList.remove('active');
           }
         },
-        syncSampleRate: function() {
-          if (!this.ctx) return;
-          var sr = Math.round(this.ctx.sampleRate || 22050);
-          if (sr !== this.syncedRate && window.Module && Module._wasm_audio_init) {
-            Module._wasm_audio_init(sr);
-            this.syncedRate = sr;
+        syncRate: function() {
+          if (this.ctx && !this.synced && window.Module && Module._wasm_audio_init) {
+            Module._wasm_audio_init(Math.round(this.ctx.sampleRate) || 44100);
+            this.synced = true;
           }
         },
         init: function() {
           var self = this;
           if (this.ctx) {
-            this.syncSampleRate();
+            this.syncRate();
             if (this.ctx.state === 'suspended') {
-              this.ctx.resume().then(function() {
-                self.syncSampleRate();
-                self.updateBadge();
-              }).catch(function() {
-                self.updateBadge();
-              });
-            } else {
-              this.updateBadge();
+              this.ctx.resume().then(function() { self.updateBadge(); }).catch(function() {});
             }
+            this.updateBadge();
             return;
           }
           var AC = window.AudioContext || window.webkitAudioContext;
           if (!AC) return;
           try {
-            this.ctx = new AC({ sampleRate: 22050 });
-          } catch (e) {
             this.ctx = new AC();
+          } catch (e) {
+            return;
           }
-          this.ctx.onstatechange = function() {
-            self.syncSampleRate();
-            self.updateBadge();
-          };
+          this.ctx.onstatechange = function() { self.updateBadge(); };
           var bufSize = 2048;
           this.node = this.ctx.createScriptProcessor(bufSize, 0, 2);
           this.node.onaudioprocess = function(e) {
@@ -479,7 +468,7 @@
               outR.fill(0);
               return;
             }
-            self.syncSampleRate();
+            self.syncRate();
             var ptr = Module._wasm_audio_pull(bufSize);
             var heap = Module.HEAP16;
             var base = ptr >> 1;
@@ -489,17 +478,11 @@
             }
           };
           this.node.connect(this.ctx.destination);
-          this.syncSampleRate();
+          this.syncRate();
           if (this.ctx.state === 'suspended') {
-            this.ctx.resume().then(function() {
-              self.syncSampleRate();
-              self.updateBadge();
-            }).catch(function() {
-              self.updateBadge();
-            });
-          } else {
-            this.updateBadge();
+            this.ctx.resume().then(function() { self.updateBadge(); }).catch(function() {});
           }
+          this.updateBadge();
         },
         toggleMute: function() {
           this.muted = !this.muted;
@@ -507,7 +490,9 @@
           return this.muted;
         }
       };
-      window.RelicAudio.updateBadge();
+      ['keydown', 'pointerdown', 'touchstart'].forEach(function(ev) {
+        window.addEventListener(ev, function() { window.RelicAudio.init(); }, { passive: true });
+      });
 
       /* Unified Input Merger: Keyboard + Touch + Dash Pulse + Gamepad */
       window.RelicKeys = new Int32Array(4);
@@ -583,9 +568,6 @@
       window.addEventListener('pointerdown', function() {
         if (window.RelicAudio) window.RelicAudio.init();
       });
-      window.addEventListener('touchstart', function() {
-        if (window.RelicAudio) window.RelicAudio.init();
-      }, { passive: true });
 
       /* Touch Controls Toggle (Auto / On / Off persisted in localStorage) */
       var TOUCH_KEY = 'zaid_asim_touch_mode';
@@ -820,14 +802,8 @@
       });
 
       document.getElementById('btn-audio').addEventListener('click', function() {
-        var ra = window.RelicAudio;
-        if (!ra.ctx || ra.ctx.state !== 'running') {
-          ra.muted = false;
-          ra.init();
-          ra.updateBadge();
-          return;
-        }
-        ra.toggleMute();
+        window.RelicAudio.init();
+        window.RelicAudio.toggleMute();
       });
 
       var btnFs = document.getElementById('btn-fs');

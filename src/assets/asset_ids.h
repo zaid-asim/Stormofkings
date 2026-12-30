@@ -4,7 +4,7 @@
 
 /* 4bpp packing convention: low nibble = even X, high nibble = odd X */
 #define RPAK_TIER1_ASSET_COUNT     88U
-#define RPAK_TIER1_PALETTE_COUNT   26U
+#define RPAK_TIER1_PALETTE_COUNT   61U
 #define RPAK_LRU_SLOT_BYTES        512U
 
 /* Named Master Palette Banks (0..15) */
