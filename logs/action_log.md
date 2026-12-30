@@ -324,3 +324,15 @@ All timestamps are UTC. Secrets, tokens, credentials, and raw private chain-of-t
 - `src/core/mod_sim.c`, `src/gfx/render_sw_4bpp.c`, `tests/test_runner.c`
 - `builds/v5/index.html`, `builds/v5/assets_tier1.rpak` (starting copy pending user sprite pick)
 - `docs/MISSING_ASSETS.md`, `logs/HANDOFF_STATE.md`, `logs/INDEX.md`, `logs/action_log.md`, `logs/sessions/session_004_v5_audit_and_fixes.md`
+
+---
+
+## Session 005 — 2026-12-30T11:09Z (RAM/Storage/Controls Audit, Audio Silence Fix, Z-Axis Fix, Mob AI, 116 Dialogues, Renderer Fixes)
+
+### High-Level Rationale
+- Ran 6 parallel subagents (strict non-overlapping file ownership, Rule 11) to diagnose and fix every reported runtime/visual/audio/Z-axis/AI issue on **Medium** tier before pausing for the **High**-tier village & dungeon redesign.
+- Fixes: `mod_audio.c` (`music_fade_target_q16` never restored!), `mod_sim.c` (bidirectional stairs, river bridge Z-axis, Mob AI & calm `anim_phase` cadence), `npc_data.c` (116 rich ASCII lines across 32 villagers, 8.29 KB ROM), `render_sw_4bpp.c` (removed vivid distortion, `fpal` priority, transparent title braziers, hair eye-overlap fix, split-HUD clock moved, `TILE_FLOWER` underlay), `tests/test_runner.c` (`test_mob_ai_and_anim_cadence`).
+- Audited RAM/storage bloat (16 MB WASM heap, 183 KB double-counted arenas, 212 KB duplicate `.data`/`.rpak`, 300 KB `g_rgba_fb`, 26.3 KB duplicate `.rpak` frames) and modular controls (`BTN_DASH` + table-driven `KeyBind` + `SDL_GameController` plan).
+
+### Files Modified
+- `src/audio/mod_audio.c`, `src/core/mod_sim.c`, `src/core/npc_data.c`, `src/gfx/render_sw_4bpp.c`, `tests/test_runner.c`, `logs/HANDOFF_STATE.md`, `logs/action_log.md`

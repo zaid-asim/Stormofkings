@@ -341,33 +341,6 @@ static uint32_t rsw_hash_u32(uint32_t x) {
     return x;
 }
 
-#ifndef RELIC_RSW_STANDALONE
-static uint16_t rsw_boost_vivid_565(uint16_t c, uint8_t sat_gain, uint8_t lum_lift) {
-    int32_t r = (int32_t)((c >> 11) & 0x1FU);
-    int32_t g = (int32_t)((c >> 5) & 0x3FU);
-    int32_t b = (int32_t)(c & 0x1FU);
-    /* Expand to 0..255 integer scale */
-    int32_t r8 = (r << 3) | (r >> 2);
-    int32_t g8 = (g << 2) | (g >> 4);
-    int32_t b8 = (b << 3) | (b >> 2);
-    int32_t avg = (r8 + g8 + b8) / 3;
-    int32_t rr = avg + (((r8 - avg) * (256 + (int32_t)sat_gain)) >> 8);
-    int32_t gg = avg + (((g8 - avg) * (256 + (int32_t)sat_gain)) >> 8);
-    int32_t bb = avg + (((b8 - avg) * (256 + (int32_t)sat_gain)) >> 8);
-
-    rr = (rr * (256 + (int32_t)lum_lift)) >> 8;
-    gg = (gg * (256 + (int32_t)lum_lift)) >> 8;
-    bb = (bb * (256 + (int32_t)lum_lift)) >> 8;
-    if (rr < 0) { rr = 0; }
-    if (gg < 0) { gg = 0; }
-    if (bb < 0) { bb = 0; }
-    if (rr > 255) { rr = 255; }
-    if (gg > 255) { gg = 255; }
-    if (bb > 255) { bb = 255; }
-    return RSW_RGB((uint32_t)rr, (uint32_t)gg, (uint32_t)bb);
-}
-#endif
-
 static void rsw_compute_tod_tint(uint16_t world_minute, uint16_t *out_tint, uint8_t *out_strength) {
     /* 360..509 Dawn, 510..1079 Day, 1080..1319 Dusk, 1320..1439 Night */
     if (world_minute < 510U) {
@@ -376,11 +349,11 @@ static void rsw_compute_tod_tint(uint16_t world_minute, uint16_t *out_tint, uint
         uint32_t t = (span * 255U) / 150U;
         if (t > 255U) { t = 255U; }
         *out_tint = render_sw_blend_565(RSW_RGB(224, 148, 118), RSW_RGB(252, 234, 186), (uint8_t)t);
-        *out_strength = (uint8_t)(16U + ((32U * (255U - t)) >> 8));
+        *out_strength = (uint8_t)(8U + ((28U * (255U - t)) >> 8));
     } else if (world_minute < DUSK_START_MINUTE) {
-        /* Classic GBA Minish Cap warm sunlit day */
+        /* Classic GBA Minish Cap gentle sunlit day (preserves artist RGB565 fidelity) */
         *out_tint = RSW_RGB(252, 236, 188);
-        *out_strength = 16U;
+        *out_strength = 8U;
     } else if (world_minute < NIGHT_START_MINUTE) {
         /* Golden Dusk -> Purple Twilight */
         uint32_t span = (uint32_t)(world_minute - DUSK_START_MINUTE);
@@ -774,8 +747,7 @@ static void rsw_tint_palette_16(
     dst_pal[0] = 0x0000U;
     dst_pal[1] = rsw_tint_pixel(src_pal[1], tint_565, tint_str, lum);
     for (i = 2U; i < 16U; i++) {
-        uint16_t vivid = rsw_boost_vivid_565(src_pal[i], 36U, 26U);
-        dst_pal[i] = rsw_tint_pixel(vivid, tint_565, tint_str, lum);
+        dst_pal[i] = rsw_tint_pixel(src_pal[i], tint_565, tint_str, lum);
     }
 }
 
@@ -1117,6 +1089,10 @@ static bool rsw_draw_tile_16x16_rpak(
         uint16_t bt = (base_tid != TILE_VOID) ? base_tid : (uint16_t)TILE_HOUSE_WALL;
         (void)rsw_draw_tile_16x16_rpak(st, assets, rect, sx, sy, bt, TILE_VOID,
                                        tx, ty, 0U, av, tint_565, tint_str, lum, is_dimmed_fog);
+    } else if (tid == TILE_FLOWER) {
+        uint16_t bt = (base_tid != TILE_VOID) ? base_tid : (uint16_t)TILE_GRASS;
+        (void)rsw_draw_tile_16x16_rpak(st, assets, rect, sx, sy, bt, TILE_VOID,
+                                       tx, ty, 0U, av, tint_565, tint_str, lum, is_dimmed_fog);
     }
 
     switch (tid) {
@@ -1400,7 +1376,10 @@ static bool rsw_draw_actor_rpak_scaled(
         body_px, fw, fh, body_pal, flip_x, hit_flash, lum_scale, 255U, scale
     );
 
-    /* 4. Hair / Hat overlay using ASSET_RAMP_HAIR on indices 5..7 */
+    /* 4. Hair / Hat overlay using ASSET_RAMP_HAIR on indices 5..7.
+     * Keep hair anchored at or above the body anchor, lift +2 px on the tall
+     * archetype (head sits 2 rows higher), and compensate for the 2-frame idle
+     * secondary lag on sub_f 4..5 so bangs never drop across the eyes. */
     {
         uint16_t hw = 0U, hh = 0U, hflags = 0U;
         uint8_t hax = 0U, hay = 0U, hpal = 0U;
@@ -1409,10 +1388,20 @@ static bool rsw_draw_actor_rpak_scaled(
             &hw, &hh, &hax, &hay, &hpal, &hflags
         );
         if (hair_px != NULL && hw > 0U && hh > 0U) {
+            int32_t eff_hay = (int32_t)hay;
+            if (eff_hay < (int32_t)fay) {
+                eff_hay = (int32_t)fay;
+            }
+            if (look->body_archetype != 0U) {
+                eff_hay += 2;
+            }
+            if (!is_walking && (sub_f == 4U || sub_f == 5U)) {
+                eff_hay += 1;
+            }
             rsw_blit_4bpp_scaled_alpha_clip(
                 fb, rect,
                 foot_sx - (int32_t)hax * scale,
-                foot_sy - (int32_t)hay * scale,
+                foot_sy - eff_hay * scale,
                 hair_px, hw, hh, hair_pal, flip_x, hit_flash, lum_scale, 255U, scale
             );
         }
@@ -1491,9 +1480,9 @@ static bool rsw_draw_enemy_rpak(
     if (frame == NULL || fw == 0U || fh == 0U) {
         return false;
     }
-    pal = assets_get_palette_rgb565(assets, pal_id);
+    pal = assets_get_palette_rgb565(assets, fpal);
     if (pal == NULL) {
-        pal = assets_get_palette_rgb565(assets, fpal);
+        pal = assets_get_palette_rgb565(assets, pal_id);
     }
     if (pal == NULL) {
         return false;
@@ -1567,9 +1556,9 @@ static bool rsw_draw_loot_rpak(
     if (frame == NULL || fw == 0U || fh == 0U) {
         return false;
     }
-    pal = assets_get_palette_rgb565(assets, (uint8_t)PAL_UI_AND_WEAPONS);
+    pal = assets_get_palette_rgb565(assets, fpal);
     if (pal == NULL) {
-        pal = assets_get_palette_rgb565(assets, fpal);
+        pal = assets_get_palette_rgb565(assets, (uint8_t)PAL_UI_AND_WEAPONS);
     }
     if (pal == NULL) {
         return false;
@@ -1614,9 +1603,9 @@ static bool rsw_draw_heart_icon_rpak(
     if (frame == NULL || fw == 0U || fh == 0U) {
         return false;
     }
-    pal = assets_get_palette_rgb565(assets, (uint8_t)PAL_UI_AND_WEAPONS);
+    pal = assets_get_palette_rgb565(assets, fpal);
     if (pal == NULL) {
-        pal = assets_get_palette_rgb565(assets, fpal);
+        pal = assets_get_palette_rgb565(assets, (uint8_t)PAL_UI_AND_WEAPONS);
     }
     if (pal == NULL) {
         return false;
@@ -2775,12 +2764,10 @@ static void rsw_render_title_screen(RendererSwState *st, const EngineContext *ct
             const uint16_t *tpal_base = (tframe != NULL) ? assets_get_palette_rgb565(ctx->assets, fpal) : NULL;
             (void)fflags;
             if (tframe != NULL && tpal_base != NULL && fw > 0U && fh > 0U) {
-                uint16_t tpal[16];
-                rsw_rect_blend_clip(fb, &full, torch_xs[ti] - 4, 124, 24, 24, RSW_COL_TORCH_WARM, 42U);
-                rsw_rect_blend_clip(fb, &full, torch_xs[ti], 128, 16, 16, RSW_COL_GOLD_MID, 38U);
-                rsw_tint_palette_16(tpal_base, tpal, RSW_COL_TORCH_WARM, 20U, 255U);
+                /* Clean transparent blit using exact per-asset palette — no opaque
+                 * rectangular glow box behind the brazier on the twilight backdrop. */
                 render_sw_blit_4bpp_clip(fb, &full, torch_xs[ti] - (int32_t)fax, 128 - (int32_t)fay,
-                                         tframe, fw, fh, tpal, false, false, 255U);
+                                         tframe, fw, fh, tpal_base, false, false, 255U);
             } else {
                 glow_c = k_torch_ramp[((st->torch_phase >> 2) + (bass >> 6)) & 3U];
                 render_sw_rect_fill_clip(fb, &full, torch_xs[ti] + 6, 134, 4, 8, RSW_RGB(92, 62, 42));
@@ -3035,9 +3022,10 @@ static uint16_t rsw_infer_base_tile(
 }
 
 static bool rsw_is_prop_overlay_tile(uint16_t tid) {
-    return (tid == TILE_TORCH || tid == TILE_SIGNPOST || tid == TILE_PILLAR ||
-            tid == TILE_TREE || tid == TILE_FORGE || tid == TILE_SOUP_POT ||
-            tid == TILE_MIRROR || tid == TILE_CHEST_CLOSED || tid == TILE_CHEST_OPEN);
+    return (tid == TILE_FLOWER || tid == TILE_TORCH || tid == TILE_SIGNPOST ||
+            tid == TILE_PILLAR || tid == TILE_TREE || tid == TILE_FORGE ||
+            tid == TILE_SOUP_POT || tid == TILE_MIRROR ||
+            tid == TILE_CHEST_CLOSED || tid == TILE_CHEST_OPEN);
 }
 
 static void rsw_render_single_viewport(
@@ -3604,13 +3592,26 @@ static void rsw_render_frame(
         for (i = 0U; i < count; i++) {
             rsw_render_single_viewport(st, ctx, av, &viewports[i], count);
         }
-        /* Clean 2-px stone split-screen dividers + shared central Stone Clock Emblem */
+        /* Clean 2-px stone split-screen dividers + framed clock in P1 top-right corner
+         * (never blocks the 4-way cross intersection or P1/P2 heart rows). */
         if (count >= 2U) {
             static const ViewportRect full = { 0, 0, RENDER_SW_WIDTH, RENDER_SW_HEIGHT };
             render_sw_rect_fill_clip(st->fb, &full, 159, 0, 2, RENDER_SW_HEIGHT, RSW_COL_STONE_MID);
             if (count >= 3U) {
+                char clk[6];
+                uint16_t hh = (uint16_t)(ctx->world_minute / 60U);
+                uint16_t mm = (uint16_t)(ctx->world_minute % 60U);
                 render_sw_rect_fill_clip(st->fb, &full, 0, 119, RENDER_SW_WIDTH, 2, RSW_COL_STONE_MID);
-                rsw_draw_clock_emblem(st->fb, &full, 160, 120, ctx->world_minute);
+                clk[0] = (char)('0' + ((hh / 10U) % 10U));
+                clk[1] = (char)('0' + (hh % 10U));
+                clk[2] = ':';
+                clk[3] = (char)('0' + ((mm / 10U) % 10U));
+                clk[4] = (char)('0' + (mm % 10U));
+                clk[5] = '\0';
+                rsw_rect_blend_clip(st->fb, &full, 102, 5, 36, 12, RSW_COL_TEXT_BG, 210U);
+                render_sw_rect_border_clip(st->fb, &full, 102, 5, 36, 12, RSW_COL_GOLD_DARK);
+                render_sw_draw_text_5x7(st->fb, &full, 105, 8, clk, RSW_COL_WHITE, RSW_COL_OUTLINE_IND);
+                rsw_draw_clock_emblem(st->fb, &full, 148, 11, ctx->world_minute);
             }
         }
     }

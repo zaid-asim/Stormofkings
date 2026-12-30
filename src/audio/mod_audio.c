@@ -821,6 +821,7 @@ static void audio_reset_sequencer_for_zone(AudioState *st, uint8_t zone_id) {
     st->step_in_bar = 0u;
     st->step_sample_accum = 0u;
     st->gym_phase2 = 0u;
+    st->gym_phase2_req = 0u;
 
     if (zone_id == ZONE_VILLAGE && st->time_phase >= 2u) {
         st->bpm_target_q8 = (int32_t)song->bpm_dusk << 8;
@@ -1768,10 +1769,21 @@ static void audio_handle_command(AudioState *st, AudioCmd cmd) {
     switch (cmd.cmd_type) {
         case AUD_CMD_SET_MAJOR_ZONE: {
             uint8_t zone = cmd.id & 3u;
-            /* Rapid-doorway hysteresis: stepping back to original zone mid-fade cancels cut! */
+            /* Rapid-doorway hysteresis: stepping back to original zone cancels transition cleanly! */
             if (zone == st->cur_zone) {
                 if (st->trans_state == MTRANS_FADING_OUT) {
                     st->trans_state = MTRANS_PLAYING;
+                    st->music_fade_target_q16 = 255 << 8;
+                    st->pending_zone = zone;
+                } else if (st->trans_state == MTRANS_ATMOSPHERIC_BREATH) {
+                    audio_reset_sequencer_for_zone(st, zone);
+                    st->trans_state = MTRANS_FADING_IN;
+                    st->trans_total_samples = (st->sample_rate * 15u) / 10u;
+                    st->trans_samples_left = st->trans_total_samples;
+                    st->music_fade_cur_q16 = 0;
+                    st->music_fade_target_q16 = 255 << 8;
+                    st->pending_zone = zone;
+                } else {
                     st->music_fade_target_q16 = 255 << 8;
                     st->pending_zone = zone;
                 }
@@ -1780,15 +1792,31 @@ static void audio_handle_command(AudioState *st, AudioCmd cmd) {
             if (st->trans_state != MTRANS_PLAYING && zone == st->pending_zone) {
                 break;
             }
+            if (st->trans_state == MTRANS_FADING_OUT || st->trans_state == MTRANS_ATMOSPHERIC_BREATH) {
+                /* Already fading out or breathing: retarget pending zone seamlessly without a click */
+                st->pending_zone = zone;
+                st->hysteresis_samples = st->sample_rate * 4u;
+                break;
+            }
             /* Begin 4-stage organic transition: Fade-Out (2.0 s) -> Breath (1.0 s) -> Fade-In (1.5 s) */
-            st->pending_zone = zone;
-            st->trans_state = MTRANS_FADING_OUT;
-            st->trans_total_samples = (cmd.extra >= 400u)
-                ? (st->sample_rate * (uint32_t)cmd.extra) / 1000u
-                : (st->sample_rate * 20u) / 10u;
-            st->trans_samples_left = st->trans_total_samples;
-            st->music_fade_target_q16 = 0;
-            st->hysteresis_samples = st->sample_rate * 4u;
+            {
+                uint32_t total = (cmd.extra >= 400u)
+                    ? (st->sample_rate * (uint32_t)cmd.extra) / 1000u
+                    : (st->sample_rate * 20u) / 10u;
+                int32_t cur = st->music_fade_cur_q16;
+                if (cur < 0) {
+                    cur = 0;
+                } else if (cur > (255 << 8)) {
+                    cur = 255 << 8;
+                }
+                st->pending_zone = zone;
+                st->trans_state = MTRANS_FADING_OUT;
+                st->trans_total_samples = total;
+                st->trans_samples_left = (uint32_t)(
+                    ((uint64_t)total * (uint64_t)cur) / (255ULL << 8));
+                st->music_fade_target_q16 = 0;
+                st->hysteresis_samples = st->sample_rate * 4u;
+            }
             break;
         }
 
@@ -1999,6 +2027,7 @@ void audio_render_block(void *audio_mem, int16_t *pcm_out, uint32_t sample_frame
                 st->trans_total_samples = (st->sample_rate * 15u) / 10u;
                 st->trans_samples_left = st->trans_total_samples;
                 st->music_fade_cur_q16 = 0;
+                st->music_fade_target_q16 = 255 << 8;
             }
         } else if (st->trans_state == MTRANS_FADING_IN) {
             if (st->trans_samples_left > 0u) {
@@ -2012,6 +2041,7 @@ void audio_render_block(void *audio_mem, int16_t *pcm_out, uint32_t sample_frame
             if (st->trans_samples_left == 0u) {
                 st->trans_state = MTRANS_PLAYING;
                 st->music_fade_cur_q16 = 255 << 8;
+                st->music_fade_target_q16 = 255 << 8;
             }
         } else {
             st->music_fade_cur_q16 = audio_slew_param(

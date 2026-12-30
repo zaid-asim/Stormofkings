@@ -1256,14 +1256,18 @@ static void sim_try_sword_hit_enemies(EngineContext *ctx, uint8_t player_idx, ui
             continue;
         }
 
-        /* Bone Guard frontal Hit 1 block */
+        /* Bone Guard frontal Hit 1 block with brief telegraph/spark */
         if (e->kind == ACTOR_MOB && sim_ai_subtype(e) == MOB_BONE_GUARD &&
             combo_step == 1U && (e->actor_flags & AFLAG_SHIELD) != 0U &&
             e->facing_dir == sim_opposite_dir(p->facing_dir)) {
-            e->actor_flags = (uint8_t)(e->actor_flags & ~AFLAG_SHIELD);
+            e->actor_flags     = (uint8_t)(e->actor_flags & ~(AFLAG_SHIELD | AFLAG_ENRAGED));
             e->hit_flash_ticks = HIT_FLASH_TICKS;
+            e->state           = STATE_IDLE;
+            e->state_timer     = 15U;
+            e->noise_cooldown  = 120U; /* 2.0 s before raising shield again */
+            e->dash_cooldown   = 24U;
             p->hitstop_ticks   = HITSTOP_TICKS_DEFAULT;
-            sim_burst_particles(ctx, e->room_id, 1U, e->tile_x, e->tile_y, 4U);
+            sim_burst_particles(ctx, e->room_id, 1U, e->tile_x, e->tile_y, 6U);
             sim_emit_audio(ctx, AUD_CMD_PLAY_SFX, SFX_DIG_UNBREAKABLE,
                            sim_pan_for_player(ctx, player_idx), 200U, 0U);
             continue;
@@ -1298,6 +1302,19 @@ static void sim_try_sword_hit_enemies(EngineContext *ctx, uint8_t player_idx, ui
         if (e->kind == ACTOR_STALKER && combo_step == 3U) {
             sim_set_ai_state(e, AI_STUNNED);
             e->state_timer = 45U;
+        } else if (e->kind == ACTOR_MOB) {
+            uint8_t hit_sub = sim_ai_subtype(e);
+            if (hit_sub == MOB_SCARAB) {
+                /* Scarab flees briefly after taking damage */
+                e->noise_cooldown = 75U;
+                e->state_timer    = 0U;
+                e->actor_flags   |= AFLAG_ALERT;
+            } else if (hit_sub == MOB_BONE_GUARD) {
+                /* Stagger cancels any pending lunge telegraph */
+                e->actor_flags = (uint8_t)(e->actor_flags & ~AFLAG_ENRAGED);
+                e->state_timer = 20U;
+                e->state       = STATE_IDLE;
+            }
         }
 
         if (e->hp > dmg) {
@@ -1464,6 +1481,21 @@ static void sim_execute_dig(EngineContext *ctx, uint8_t player_idx) {
     }
 }
 
+static const BridgeSpan *sim_find_bridge_at(const RomMapTemplate *map, int16_t x, int16_t y) {
+    uint8_t i;
+    if (map == NULL || map->bridges == NULL || map->bridge_count == 0U) {
+        return NULL;
+    }
+    for (i = 0U; i < map->bridge_count; i++) {
+        const BridgeSpan *b = &map->bridges[i];
+        if (x >= (int16_t)b->x0 && x <= (int16_t)b->x1 &&
+            y >= (int16_t)b->y0 && y <= (int16_t)b->y1) {
+            return b;
+        }
+    }
+    return NULL;
+}
+
 static void sim_try_start_step(EngineContext *ctx, Actor *a, uint8_t dir, bool is_dash) {
     const RomMapTemplate *map = sim_room_map(ctx, a->room_id);
     RoomInstance *room = &ctx->rooms[a->room_id];
@@ -1472,31 +1504,63 @@ static void sim_try_start_step(EngineContext *ctx, Actor *a, uint8_t dir, bool i
     uint8_t next_z = a->elevation_z;
     uint8_t speed = is_dash ? STEP_SPEED_DASH : STEP_SPEED_WALK;
     uint16_t tid;
+    const BridgeSpan *cur_bridge;
+    const BridgeSpan *dst_bridge;
 
     if (dir >= 4U || map == NULL) {
         return;
     }
     a->facing_dir = dir;
 
-    if (sim_check_tile_collision(ctx, a->room_id, nx, ny, a->elevation_z)) {
-        return;
-    }
-    if (sim_tile_blocked_by_actor(ctx, a, a->room_id, nx, ny, a->elevation_z)) {
+    if (nx < 0 || ny < 0 || nx >= (int16_t)map->width || ny >= (int16_t)map->height) {
         return;
     }
 
-    /* Handle stairs elevation change cleanly on step launch (prevents oscillation) */
+    /* Handle bridge deck entry/exit elevation transition cleanly */
+    cur_bridge = sim_find_bridge_at(map, a->tile_x, a->tile_y);
+    dst_bridge = sim_find_bridge_at(map, nx, ny);
+    if (cur_bridge == NULL && dst_bridge != NULL && a->elevation_z == dst_bridge->lower_z) {
+        if (!sim_check_tile_collision(ctx, a->room_id, nx, ny, dst_bridge->upper_z)) {
+            next_z = dst_bridge->upper_z;
+        }
+    } else if (cur_bridge != NULL && dst_bridge == NULL && a->elevation_z == cur_bridge->upper_z) {
+        if (!sim_check_tile_collision(ctx, a->room_id, nx, ny, cur_bridge->lower_z)) {
+            next_z = cur_bridge->lower_z;
+        }
+    }
+
+    if (sim_check_tile_collision(ctx, a->room_id, nx, ny, next_z)) {
+        return;
+    }
+    if (sim_tile_blocked_by_actor(ctx, a, a->room_id, nx, ny, next_z)) {
+        return;
+    }
+
+    /* Handle two-way stairs elevation change cleanly on step launch */
     tid = sim_effective_tile_id(map, room, nx, ny);
     if (tid < TILE_MAT_COUNT) {
         const TileMaterialDef *def = &g_tile_defs[tid];
-        if ((def->prop_flags & TMAT_STAIRS_UP) != 0U && a->elevation_z < 3U) {
-            if (def->stair_dir == DIR_NONE || def->stair_dir == dir) {
-                next_z = (uint8_t)(a->elevation_z + 1U);
+        uint16_t idx = (uint16_t)((uint16_t)ny * (uint16_t)map->width + (uint16_t)nx);
+        uint8_t tile_z = (uint8_t)(map->cells[idx].flags & TILE_FLAG_ELEV_MASK);
+
+        if ((def->prop_flags & TMAT_STAIRS_UP) != 0U && tile_z < 3U) {
+            if (a->elevation_z == tile_z &&
+                (def->stair_dir == DIR_NONE || def->stair_dir == dir)) {
+                next_z = (uint8_t)(tile_z + 1U);
+                speed  = STEP_SPEED_STAIRS;
+            } else if (a->elevation_z == (uint8_t)(tile_z + 1U) &&
+                       (def->stair_dir == DIR_NONE || def->stair_dir == sim_opposite_dir(dir))) {
+                next_z = tile_z;
                 speed  = STEP_SPEED_STAIRS;
             }
-        } else if ((def->prop_flags & TMAT_STAIRS_DOWN) != 0U && a->elevation_z > 0U) {
-            if (def->stair_dir == DIR_NONE || def->stair_dir == dir) {
-                next_z = (uint8_t)(a->elevation_z - 1U);
+        } else if ((def->prop_flags & TMAT_STAIRS_DOWN) != 0U && tile_z > 0U) {
+            if (a->elevation_z == tile_z &&
+                (def->stair_dir == DIR_NONE || def->stair_dir == dir)) {
+                next_z = (uint8_t)(tile_z - 1U);
+                speed  = STEP_SPEED_STAIRS;
+            } else if (a->elevation_z == (uint8_t)(tile_z - 1U) &&
+                       (def->stair_dir == DIR_NONE || def->stair_dir == sim_opposite_dir(dir))) {
+                next_z = tile_z;
                 speed  = STEP_SPEED_STAIRS;
             }
         }
@@ -1600,7 +1664,7 @@ static void sim_update_player(EngineContext *ctx, uint8_t idx) {
     /* Advance active step interpolation */
     if (p->step_progress > 0U) {
         if (p->state == STATE_WALK || p->state == STATE_DASH || p->state == STATE_DODGE) {
-            uint8_t anim_step = (p->state == STATE_DASH || p->state == STATE_DODGE) ? 24U : 16U;
+            uint8_t anim_step = (p->state == STATE_DASH || p->state == STATE_DODGE) ? 12U : 8U;
             p->anim_phase = (uint8_t)(p->anim_phase + anim_step);
         }
         held_dir = sim_held_dir_from_input(in);
@@ -1813,6 +1877,99 @@ static void sim_update_player(EngineContext *ctx, uint8_t idx) {
     }
 }
 
+static uint8_t sim_enemy_anim_rate(const Actor *e, bool is_moving) {
+    if (e->kind == ACTOR_STALKER) {
+        uint8_t st = sim_ai_state(e);
+        if (st == AI_STUNNED) { return 0U; }
+        if (!is_moving)       { return 1U; } /* slow ominous breathing */
+        if (st == AI_HUNT)    { return 7U; }
+        if (st == AI_INVESTIGATE) { return 5U; }
+        return 4U; /* patrol */
+    }
+    if (e->kind == ACTOR_BOSS) {
+        if (e->state == STATE_DASH) { return 8U; }
+        return is_moving ? 4U : 2U;
+    }
+    /* Minor dungeon mobs: distinct idle breathing vs walking vs fleeing/lunging */
+    {
+        uint8_t sub = sim_ai_subtype(e);
+        if (sub == MOB_SLIME) {
+            return is_moving ? 6U : 2U;
+        }
+        if (sub == MOB_SCARAB) {
+            if (!is_moving) { return 2U; }
+            return (e->noise_cooldown > 0U) ? 9U : 7U;
+        }
+        if (sub == MOB_BAT) {
+            return is_moving ? 8U : 4U;
+        }
+        /* MOB_BONE_GUARD */
+        if (e->state == STATE_DASH)              { return 8U; }
+        if ((e->actor_flags & AFLAG_ENRAGED) != 0U) { return 3U; } /* lunge telegraph */
+        return is_moving ? 4U : 2U;
+    }
+}
+
+static bool sim_mob_can_enter(
+    const EngineContext *ctx,
+    const Actor *e,
+    const RomMapTemplate *map,
+    const RoomInstance *room,
+    uint8_t dir,
+    bool is_bat
+) {
+    int16_t nx;
+    int16_t ny;
+    if (dir >= 4U || map == NULL) {
+        return false;
+    }
+    nx = (int16_t)(e->tile_x + k_dir_dx[dir]);
+    ny = (int16_t)(e->tile_y + k_dir_dy[dir]);
+    if (nx < 0 || ny < 0 || nx >= (int16_t)map->width || ny >= (int16_t)map->height) {
+        return false;
+    }
+    if (is_bat) {
+        return !sim_tile_has_prop(map, room, nx, ny, TMAT_WALL_TALL);
+    }
+    if (sim_check_tile_collision(ctx, e->room_id, nx, ny, e->elevation_z)) {
+        return false;
+    }
+    return !sim_tile_blocked_by_actor(ctx, e, e->room_id, nx, ny, e->elevation_z);
+}
+
+static uint8_t sim_pick_walkable_dir(
+    const EngineContext *ctx,
+    const Actor *e,
+    const RomMapTemplate *map,
+    const RoomInstance *room,
+    uint8_t preferred_dir,
+    uint8_t turn_bias,
+    bool is_bat
+) {
+    uint8_t left  = (uint8_t)((preferred_dir + 3U) & 3U);
+    uint8_t right = (uint8_t)((preferred_dir + 1U) & 3U);
+    uint8_t back  = sim_opposite_dir(preferred_dir);
+    uint8_t order[4];
+    uint8_t k;
+
+    order[0] = preferred_dir;
+    if ((turn_bias & 1U) == 0U) {
+        order[1] = left;
+        order[2] = right;
+    } else {
+        order[1] = right;
+        order[2] = left;
+    }
+    order[3] = back;
+
+    for (k = 0U; k < 4U; k++) {
+        if (sim_mob_can_enter(ctx, e, map, room, order[k], is_bat)) {
+            return order[k];
+        }
+    }
+    return DIR_NONE;
+}
+
 static void sim_update_enemies(EngineContext *ctx) {
     uint8_t i;
     uint8_t target_tension = 0U;
@@ -1837,6 +1994,18 @@ static void sim_update_enemies(EngineContext *ctx) {
             continue;
         }
         e->anim_ticks++;
+        if (e->dash_cooldown > 0U) { e->dash_cooldown--; }
+        if (e->noise_cooldown > 0U) {
+            e->noise_cooldown--;
+            if (e->noise_cooldown == 0U && e->kind == ACTOR_MOB) {
+                uint8_t msub = sim_ai_subtype(e);
+                if (msub == MOB_BONE_GUARD) {
+                    e->actor_flags |= AFLAG_SHIELD; /* Raise shield again after recovery */
+                } else if (msub == MOB_SCARAB) {
+                    e->actor_flags = (uint8_t)(e->actor_flags & ~AFLAG_ALERT);
+                }
+            }
+        }
 
         map  = sim_room_map(ctx, e->room_id);
         room = &ctx->rooms[e->room_id];
@@ -1845,12 +2014,19 @@ static void sim_update_enemies(EngineContext *ctx) {
         }
 
         if (e->step_progress > 0U) {
-            e->anim_phase = (uint8_t)(e->anim_phase + 14U);
+            uint8_t rate = sim_enemy_anim_rate(e, true);
+            e->anim_phase = (uint8_t)(e->anim_phase + rate);
             if (e->step_progress <= e->step_speed) {
                 e->step_progress = 0U;
+                if (e->state == STATE_WALK || e->state == STATE_DASH) {
+                    e->state = STATE_IDLE;
+                }
             } else {
                 e->step_progress = (uint8_t)(e->step_progress - e->step_speed);
             }
+        } else {
+            uint8_t idle_rate = sim_enemy_anim_rate(e, false);
+            e->anim_phase = (uint8_t)(e->anim_phase + idle_rate);
         }
 
         /* Skip AI and BFS work for rooms with zero active players */
@@ -2013,11 +2189,17 @@ static void sim_update_enemies(EngineContext *ctx) {
                 }
 
                 if (st == AI_PATROL && (e->tile_x == e->target_x && e->tile_y == e->target_y)) {
+                    if (e->state_timer > 0U) {
+                        e->state_timer--;
+                        continue;
+                    }
                     uint32_t h = sim_hash_u32(ctx->sim_tick_count + (uint32_t)i * 97U);
                     int16_t rx = (int16_t)((uint32_t)e->tile_x + (h % 9U) - 4U);
                     int16_t ry = (int16_t)((uint32_t)e->tile_y + ((h >> 4) % 9U) - 4U);
                     sim_find_nearest_walkable(ctx, e->room_id, rx, ry, e->elevation_z,
                                               &e->target_x, &e->target_y);
+                    e->state_timer = 18U; /* brief ominous pause at patrol waypoint */
+                    continue;
                 }
 
                 if (dist_map != NULL && bfs_queue != NULL &&
@@ -2030,7 +2212,9 @@ static void sim_update_enemies(EngineContext *ctx) {
                     dir = sim_dir_toward(e->tile_x, e->tile_y, e->target_x, e->target_y);
                 }
                 sim_try_start_step(ctx, e, dir, false);
-                e->step_speed = speed;
+                if (e->step_progress > 0U) {
+                    e->step_speed = speed;
+                }
             }
             continue;
         }
@@ -2070,16 +2254,11 @@ static void sim_update_enemies(EngineContext *ctx) {
         /* MINOR DUNGEON MOBS */
         {
             uint8_t sub = sim_ai_subtype(e);
-            uint8_t speed = 12U;
             uint8_t best_p = 0xFFU;
             uint16_t best_d = 0xFFFFU;
             uint8_t p_idx;
-            uint8_t dir = (uint8_t)(sim_hash_u32(ctx->sim_tick_count + i * 23U) & 3U);
-
-            if (sub == MOB_SLIME)      { speed = 12U; } /* 20t */
-            else if (sub == MOB_SCARAB){ speed = 17U; } /* 14t */
-            else if (sub == MOB_BAT)   { speed = 20U; } /* 12t */
-            else                       { speed = 15U; } /* 16t Bone Guard */
+            uint32_t h = sim_hash_u32(ctx->sim_tick_count + (uint32_t)i * 23U);
+            uint8_t turn_bias = (uint8_t)((h >> 2) & 1U);
 
             for (p_idx = 0U; p_idx < ctx->local_players; p_idx++) {
                 Actor *pl = &ctx->players[p_idx];
@@ -2092,29 +2271,191 @@ static void sim_update_enemies(EngineContext *ctx) {
                     }
                 }
             }
-            if (best_p != 0xFFU && best_d <= (uint16_t)((sub == MOB_BAT) ? 3U : 5U)) {
-                dir = sim_dir_toward(e->tile_x, e->tile_y,
-                                     ctx->players[best_p].tile_x,
-                                     ctx->players[best_p].tile_y);
-            }
-            if (sub == MOB_BAT) {
-                /* Bats swoop over z=0 floor gaps, stopped only by tall walls / bounds */
-                int16_t nx = (int16_t)(e->tile_x + k_dir_dx[dir]);
-                int16_t ny = (int16_t)(e->tile_y + k_dir_dy[dir]);
-                if (nx >= 0 && ny >= 0 && nx < (int16_t)map->width && ny < (int16_t)map->height &&
-                    !sim_tile_has_prop(map, room, nx, ny, TMAT_WALL_TALL)) {
-                    e->prev_tile_x   = e->tile_x;
-                    e->prev_tile_y   = e->tile_y;
-                    e->tile_x        = nx;
-                    e->tile_y        = ny;
-                    e->facing_dir    = dir;
-                    e->step_progress = STEP_MAX;
-                    e->step_speed    = speed;
+
+            if (sub == MOB_SLIME) {
+                /* Calm wander with pause ticks between hops; hops toward nearby player on same z */
+                if (e->state_timer > 0U) {
+                    e->state_timer--;
+                    continue;
+                }
+                {
+                    uint8_t want_dir;
+                    uint8_t dir;
+                    bool chasing = (best_p != 0xFFU && best_d <= 5U);
+                    if (chasing) {
+                        want_dir = sim_dir_toward(e->tile_x, e->tile_y,
+                                                  ctx->players[best_p].tile_x,
+                                                  ctx->players[best_p].tile_y);
+                    } else if ((h & 3U) == 0U) {
+                        want_dir = (uint8_t)((h >> 4) & 3U);
+                    } else {
+                        want_dir = (e->facing_dir < 4U) ? e->facing_dir : DIR_SOUTH;
+                    }
+                    dir = sim_pick_walkable_dir(ctx, e, map, room, want_dir, turn_bias, false);
+                    if (dir < 4U) {
+                        sim_try_start_step(ctx, e, dir, false);
+                        if (e->step_progress > 0U) {
+                            e->step_speed = 12U; /* 20t calm hop */
+                            e->state_timer = chasing ? (uint16_t)(12U + (h & 7U))
+                                                     : (uint16_t)(26U + (h % 19U));
+                        }
+                    } else {
+                        e->state_timer = 18U;
+                    }
+                }
+            } else if (sub == MOB_SCARAB) {
+                /* Fast tunnel skitter along walkable corridors; flees briefly after taking damage */
+                bool fleeing = (e->noise_cooldown > 0U);
+                uint8_t want_dir = (e->facing_dir < 4U) ? e->facing_dir : (uint8_t)(h & 3U);
+                uint8_t dir;
+                if (!fleeing && e->state_timer > 0U) {
+                    e->state_timer--;
+                    continue;
+                }
+                if (fleeing && best_p != 0xFFU) {
+                    uint8_t toward = sim_dir_toward(e->tile_x, e->tile_y,
+                                                    ctx->players[best_p].tile_x,
+                                                    ctx->players[best_p].tile_y);
+                    want_dir = sim_opposite_dir(toward);
+                } else if (best_p != 0xFFU && best_d <= 5U) {
+                    want_dir = sim_dir_toward(e->tile_x, e->tile_y,
+                                              ctx->players[best_p].tile_x,
+                                              ctx->players[best_p].tile_y);
+                } else if (!sim_mob_can_enter(ctx, e, map, room, want_dir, false) ||
+                           (h & 7U) == 0U) {
+                    want_dir = (uint8_t)((h >> 4) & 3U);
+                }
+                dir = sim_pick_walkable_dir(ctx, e, map, room, want_dir, turn_bias, false);
+                if (dir < 4U) {
+                    sim_try_start_step(ctx, e, dir, false);
+                    if (e->step_progress > 0U) {
+                        e->step_speed = fleeing ? 24U : 18U; /* 10t flee, ~13t skitter */
+                        e->state_timer = fleeing ? 0U : (uint16_t)(6U + (h & 7U));
+                    }
+                } else {
+                    e->state_timer = 10U;
+                }
+            } else if (sub == MOB_BAT) {
+                /* Swoops in short 3-tile bursts ignoring z=0 floor gaps, then pauses cleanly */
+                if (e->state_timer > 0U) {
+                    e->state_timer--;
+                    continue;
+                }
+                if (e->revive_progress == 0U) {
+                    /* Start a fresh 3-tile swoop burst */
+                    uint8_t want_dir;
+                    uint8_t dir;
+                    if (best_p != 0xFFU && best_d <= 5U) {
+                        want_dir = sim_dir_toward(e->tile_x, e->tile_y,
+                                                  ctx->players[best_p].tile_x,
+                                                  ctx->players[best_p].tile_y);
+                    } else {
+                        want_dir = (uint8_t)(h & 3U);
+                    }
+                    dir = sim_pick_walkable_dir(ctx, e, map, room, want_dir, turn_bias, true);
+                    if (dir >= 4U) {
+                        e->state_timer = 24U;
+                        continue;
+                    }
+                    e->facing_dir      = dir;
+                    e->revive_progress = 3U; /* 3-tile burst */
+                }
+                {
+                    uint8_t dir = (e->facing_dir < 4U) ? e->facing_dir : DIR_SOUTH;
+                    int16_t nx = (int16_t)(e->tile_x + k_dir_dx[dir]);
+                    int16_t ny = (int16_t)(e->tile_y + k_dir_dy[dir]);
+                    if (nx >= 0 && ny >= 0 && nx < (int16_t)map->width && ny < (int16_t)map->height &&
+                        !sim_tile_has_prop(map, room, nx, ny, TMAT_WALL_TALL)) {
+                        e->prev_tile_x   = e->tile_x;
+                        e->prev_tile_y   = e->tile_y;
+                        e->tile_x        = nx;
+                        e->tile_y        = ny;
+                        e->state         = STATE_WALK;
+                        e->step_progress = STEP_MAX;
+                        e->step_speed    = 20U; /* 12t swoop */
+                        e->revive_progress--;
+                        if (e->revive_progress == 0U) {
+                            e->state_timer = 36U; /* 0.6 s pause between swoops */
+                        }
+                    } else {
+                        /* Blocked by tall wall or map edge: end burst and pause */
+                        e->revive_progress = 0U;
+                        e->state_timer     = 28U;
+                    }
                 }
             } else {
-                sim_try_start_step(ctx, e, dir, false);
-                if (e->step_progress > 0U) {
-                    e->step_speed = speed;
+                /* MOB_BONE_GUARD: patrols vaults, faces target, telegraphs & lunges cleanly */
+                if ((e->actor_flags & AFLAG_ENRAGED) != 0U) {
+                    /* Active lunge telegraph countdown */
+                    if (e->state_timer > 0U) {
+                        e->state_timer--;
+                        continue;
+                    }
+                    e->actor_flags = (uint8_t)(e->actor_flags & ~AFLAG_ENRAGED);
+                    {
+                        uint8_t ldir = (e->facing_dir < 4U) ? e->facing_dir : DIR_SOUTH;
+                        if (sim_mob_can_enter(ctx, e, map, room, ldir, false)) {
+                            sim_try_start_step(ctx, e, ldir, true);
+                            if (e->step_progress > 0U) {
+                                e->step_speed = 30U; /* crisp 8t lunge */
+                                e->state      = STATE_DASH;
+                                sim_burst_particles(ctx, e->room_id, 0U,
+                                                    e->prev_tile_x, e->prev_tile_y, 3U);
+                            }
+                        }
+                    }
+                    e->dash_cooldown = 75U; /* 1.25 s before next lunge */
+                    e->state_timer   = 18U; /* brief recovery after lunge */
+                    continue;
+                }
+                if (e->state_timer > 0U) {
+                    if (best_p != 0xFFU && best_d <= 5U) {
+                        e->facing_dir = sim_dir_toward(e->tile_x, e->tile_y,
+                                                       ctx->players[best_p].tile_x,
+                                                       ctx->players[best_p].tile_y);
+                    }
+                    e->state_timer--;
+                    continue;
+                }
+                if (best_p != 0xFFU && best_d <= 5U) {
+                    uint8_t want_dir = sim_dir_toward(e->tile_x, e->tile_y,
+                                                      ctx->players[best_p].tile_x,
+                                                      ctx->players[best_p].tile_y);
+                    e->facing_dir = want_dir;
+                    if (best_d <= 3U && e->dash_cooldown == 0U) {
+                        /* Enter lunge telegraph with spark cue */
+                        e->actor_flags |= AFLAG_ENRAGED;
+                        e->state_timer  = 24U; /* 0.4 s readable windup */
+                        e->state        = STATE_IDLE;
+                        sim_burst_particles(ctx, e->room_id, 1U, e->tile_x, e->tile_y, 3U);
+                        continue;
+                    }
+                    {
+                        uint8_t dir = sim_pick_walkable_dir(ctx, e, map, room, want_dir, turn_bias, false);
+                        if (dir < 4U) {
+                            sim_try_start_step(ctx, e, dir, false);
+                            if (e->step_progress > 0U) {
+                                e->step_speed  = 14U; /* steady armored advance */
+                                e->state_timer = 12U;
+                            }
+                        } else {
+                            e->state_timer = 14U;
+                        }
+                    }
+                } else {
+                    /* Calm vault patrol */
+                    uint8_t want_dir = ((h & 3U) == 0U) ? (uint8_t)((h >> 4) & 3U)
+                                                        : ((e->facing_dir < 4U) ? e->facing_dir : DIR_SOUTH);
+                    uint8_t dir = sim_pick_walkable_dir(ctx, e, map, room, want_dir, turn_bias, false);
+                    if (dir < 4U) {
+                        sim_try_start_step(ctx, e, dir, false);
+                        if (e->step_progress > 0U) {
+                            e->step_speed  = 12U;
+                            e->state_timer = (uint16_t)(24U + (h % 19U));
+                        }
+                    } else {
+                        e->state_timer = 20U;
+                    }
                 }
             }
         }
@@ -2153,7 +2494,7 @@ static void sim_update_npcs(EngineContext *ctx) {
         n->anim_ticks++;
         if (n->step_progress > 0U) {
             n->state = STATE_WALK;
-            n->anim_phase = (uint8_t)(n->anim_phase + 12U);
+            n->anim_phase = (uint8_t)(n->anim_phase + 6U);
             if (n->step_progress <= n->step_speed) {
                 n->step_progress = 0U;
                 if (n->tile_x == n->target_x && n->tile_y == n->target_y &&

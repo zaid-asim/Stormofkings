@@ -389,6 +389,177 @@ static int test_camera_zero_jitter_and_no_snap(void) {
     return 0;
 }
 
+static int test_mob_ai_and_anim_cadence(void) {
+    size_t total = ARENA_TOTAL_TIER1_BYTES + sizeof(EngineContext) + sizeof(RendererSwState) +
+                   sizeof(AssetManager) + audio_state_size() + 64U;
+    uint8_t *block = (uint8_t *)calloc(1U, total);
+    TEST_ASSERT(block != NULL, "alloc engine block");
+
+    uint8_t *ptr = block + ARENA_TOTAL_TIER1_BYTES;
+    EngineContext *ctx = (EngineContext *)ptr; ptr += sizeof(EngineContext);
+    void *rmem = ptr; ptr += sizeof(RendererSwState);
+    AssetManager *assets = (AssetManager *)ptr; ptr += sizeof(AssetManager);
+    void *amem = ptr;
+
+    TEST_ASSERT(engine_init(ctx, block, ARENA_TOTAL_TIER1_BYTES, &g_render_sw_4bpp_vtable, rmem, assets, amem),
+                "engine_init must succeed");
+    TEST_ASSERT(audio_init(amem, audio_state_size(), 22050U, 2U), "audio_init");
+    TEST_ASSERT(g_render_sw_4bpp_vtable.init(rmem, sizeof(RendererSwState), assets), "renderer init");
+    sim_start_new_game(ctx, 1U);
+    sim_configure_viewports(ctx, 320, 240);
+
+    /* Use open Gym floor (no walls in center) to test deterministic mob behaviors */
+    sim_enter_room(ctx, 0U, ROOM_ID_GYM, 8, 8, 0U, DIR_EAST, false);
+    /* Deactivate existing enemies (including Gym boss) */
+    memset(ctx->enemies, 0, sizeof(ctx->enemies));
+
+    /* 1. MOB_SLIME: calm idle breathing rate (2/tick) & pauses between hops */
+    Actor *slime = &ctx->enemies[0];
+    slime->entity_id = 301U;
+    slime->kind = ACTOR_MOB;
+    slime->room_id = ROOM_ID_GYM;
+    slime->elevation_z = 0U;
+    slime->tile_x = 12;
+    slime->tile_y = 8;
+    slime->prev_tile_x = 12;
+    slime->prev_tile_y = 8;
+    slime->facing_dir = DIR_WEST;
+    slime->hp = 4U;
+    slime->max_hp = 4U;
+    slime->actor_flags = 1U;
+    slime->ai_state_and_kind = (uint8_t)(AI_PATROL | (MOB_SLIME << 3));
+    slime->state_timer = 10U;
+    slime->anim_phase = 0U;
+
+    uint16_t pads[4] = { 0U, 0U, 0U, 0U };
+    engine_step_frame(ctx, SIM_TICK_US, pads, 1U);
+    TEST_ASSERT(slime->anim_phase == 2U, "idle slime must breathe gently at +2 anim_phase/tick");
+    TEST_ASSERT(slime->tile_x == 12 && slime->tile_y == 8, "slime must pause while state_timer > 0");
+
+    /* Let slime finish pause and hop toward player (west) */
+    uint32_t t;
+    for (t = 0U; t < 12U; t++) {
+        engine_step_frame(ctx, SIM_TICK_US, pads, 1U);
+    }
+    TEST_ASSERT(slime->tile_x < 12, "slime must hop toward nearby player on same elevation");
+    TEST_ASSERT(slime->state_timer > 0U, "slime must schedule pause timer after starting a hop");
+
+    /* 2. MOB_BAT: swoops in 3-tile burst then pauses cleanly */
+    memset(ctx->enemies, 0, sizeof(ctx->enemies));
+    Actor *bat = &ctx->enemies[1];
+    bat->entity_id = 302U;
+    bat->kind = ACTOR_MOB;
+    bat->room_id = ROOM_ID_GYM;
+    bat->elevation_z = 0U;
+    bat->tile_x = 12;
+    bat->tile_y = 8;
+    bat->prev_tile_x = 12;
+    bat->prev_tile_y = 8;
+    bat->facing_dir = DIR_WEST;
+    bat->hp = 2U;
+    bat->max_hp = 2U;
+    bat->actor_flags = 1U;
+    bat->ai_state_and_kind = (uint8_t)(AI_PATROL | (MOB_BAT << 3));
+    for (t = 0U; t < 40U; t++) {
+        engine_step_frame(ctx, SIM_TICK_US, pads, 1U);
+    }
+    TEST_ASSERT(bat->tile_x == 9 && bat->state_timer > 0U,
+                "bat must complete a 3-tile burst and then enter pause");
+
+    /* 3. MOB_BONE_GUARD: frontal Hit 1 blocked with shield, then enters recovery */
+    memset(ctx->enemies, 0, sizeof(ctx->enemies));
+    Actor *bg = &ctx->enemies[2];
+    bg->entity_id = 303U;
+    bg->kind = ACTOR_MOB;
+    bg->room_id = ROOM_ID_GYM;
+    bg->elevation_z = 0U;
+    bg->tile_x = 9;
+    bg->tile_y = 8;
+    bg->prev_tile_x = 9;
+    bg->prev_tile_y = 8;
+    bg->facing_dir = DIR_WEST; /* facing player at (8,8) */
+    bg->hp = 8U;
+    bg->max_hp = 8U;
+    bg->actor_flags = (uint8_t)(1U | (1U << 2)); /* ACTIVE | SHIELD */
+    bg->ai_state_and_kind = (uint8_t)(AI_PATROL | (MOB_BONE_GUARD << 3));
+    bg->state_timer = 30U;
+
+    ctx->players[0].tile_x = 8;
+    ctx->players[0].tile_y = 8;
+    ctx->players[0].facing_dir = DIR_EAST;
+    ctx->players[0].state = STATE_IDLE;
+    ctx->players[0].step_progress = 0U;
+    pads[0] = BTN_A;
+    for (t = 0U; t < 12U; t++) {
+        engine_step_frame(ctx, SIM_TICK_US, pads, 1U);
+        pads[0] = 0U;
+    }
+    TEST_ASSERT(bg->hp == 8U, "Bone Guard must block frontal Hit 1 with shield");
+    TEST_ASSERT((bg->actor_flags & (1U << 2)) == 0U, "Bone Guard shield must drop after blocking Hit 1");
+    TEST_ASSERT(bg->noise_cooldown > 0U, "Bone Guard must start shield recharge timer after block");
+
+    /* 4. MOB_SCARAB: flees away after taking damage */
+    memset(ctx->enemies, 0, sizeof(ctx->enemies));
+    Actor *sc = &ctx->enemies[3];
+    sc->entity_id = 304U;
+    sc->kind = ACTOR_MOB;
+    sc->room_id = ROOM_ID_GYM;
+    sc->elevation_z = 0U;
+    sc->tile_x = 9;
+    sc->tile_y = 8;
+    sc->prev_tile_x = 9;
+    sc->prev_tile_y = 8;
+    sc->facing_dir = DIR_WEST;
+    sc->hp = 6U;
+    sc->max_hp = 6U;
+    sc->actor_flags = 1U;
+    sc->ai_state_and_kind = (uint8_t)(AI_PATROL | (MOB_SCARAB << 3));
+    sc->state_timer = 20U;
+
+    ctx->players[0].tile_x = 8;
+    ctx->players[0].tile_y = 8;
+    ctx->players[0].facing_dir = DIR_EAST;
+    ctx->players[0].state = STATE_IDLE;
+    ctx->players[0].step_progress = 0U;
+    pads[0] = BTN_A;
+    for (t = 0U; t < 24U; t++) {
+        engine_step_frame(ctx, SIM_TICK_US, pads, 1U);
+        pads[0] = 0U;
+    }
+    TEST_ASSERT(sc->hp < 6U && sc->noise_cooldown > 0U && sc->tile_x > 9,
+                "Scarab must take damage, trigger flee timer, and skitter away from player");
+
+    /* 5. STALKER_TRAPPER: 4-tile ahead flanking offset honored */
+    memset(ctx->enemies, 0, sizeof(ctx->enemies));
+    Actor *tr = &ctx->enemies[4];
+    tr->entity_id = 305U;
+    tr->kind = ACTOR_STALKER;
+    tr->room_id = ROOM_ID_GYM;
+    tr->elevation_z = 0U;
+    tr->tile_x = 12;
+    tr->tile_y = 8;
+    tr->prev_tile_x = 12;
+    tr->prev_tile_y = 8;
+    tr->facing_dir = DIR_WEST;
+    tr->hp = 60U;
+    tr->max_hp = 60U;
+    tr->actor_flags = 1U;
+    tr->ai_state_and_kind = (uint8_t)(AI_PATROL | (STALKER_TRAPPER << 3));
+
+    ctx->players[0].tile_x = 8;
+    ctx->players[0].tile_y = 8;
+    ctx->players[0].facing_dir = DIR_EAST;
+    ctx->players[0].state = STATE_IDLE;
+    ctx->players[0].step_progress = 0U;
+    engine_step_frame(ctx, SIM_TICK_US, pads, 1U);
+    TEST_ASSERT((tr->ai_state_and_kind & 0x07U) == AI_HUNT, "Trapper with LOS must enter AI_HUNT");
+    TEST_ASSERT(tr->target_x == 12 && tr->target_y == 8,
+                "Trapper must target 4 tiles ahead of player facing_dir (8+4, 8)");
+
+    free(block);
+    return 0;
+}
+
 int main(void) {
     int fails = 0;
     fails += test_sizes_and_arenas();
@@ -399,6 +570,7 @@ int main(void) {
     fails += test_npc_and_double_tap_dash();
     fails += test_walk_animation_advances();
     fails += test_camera_zero_jitter_and_no_snap();
+    fails += test_mob_ai_and_anim_cadence();
     if (fails == 0) {
         printf("ALL UNIT TESTS PASSED\n");
         return 0;

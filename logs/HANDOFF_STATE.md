@@ -97,3 +97,42 @@
 - Raw 15 packs already unpacked in gitignored `build/raw_unpacked/`. Do **NOT** delete the user's pushed `.zip` files.
 - Always compile `CORE_SRCS` strictly with `-std=c99 -Wall -Wextra -Werror -pedantic -Wconversion -Wshadow` and `src/hal/hal_wasm.c` with `-std=gnu99`.
 - **User standing rules:** Always use parallel subagents with non-overlapping file ownership for major tasks (Rule 11), end completed runs with clear questions (Rule 14), and recommend a **Gemini Helium** effort tier (Rule 16).
+
+---
+
+## 6. Session 005 Update — Deep Audits & Critical Bug Fixes (2026-12-30T11:09Z)
+
+### All Root Causes Fixed (Verified Strict C99, Pending Final Run Output)
+1. **RAM, Storage & Modular Controls Audit (Read-Only):**
+   - `Makefile`: `INITIAL_MEMORY=16777216` (`16 MB`) → cut to `2–4 MB` saves **12–14 MB** RAM.
+   - `hal_wasm.c` & `hal_pc_sdl.c`: `EngineContext` (`10 KB`) + `RendererSwState` (`153.6 KB`) + `AudioState` (`14.3 KB`) + `AssetManager` (`5.2 KB`) allocated *outside* the Tier 1 arena block → **541.6 KB actual vs 350 KB budget** (**183 KB** double-counted).
+   - `builds/vN/`: `assets_tier1.rpak` (`212.1 KB`) & `zaid_asim.data` (`212.1 KB`) are exact duplicates on disk and in WASM RAM.
+   - `hal_wasm.c`: `g_rgba_fb[320*240*4]` (`300 KB` BSS) can be eliminated via JS RGB565→RGBA blit.
+   - `rpak_packer.c`: **535 duplicate frame refs** waste **26.3 KB (12.1%)** of `assets_tier1.rpak`.
+   - Controls: `mod_input.{h,c}` is clean pure C99 (`12 B`). Recommend adding `BTN_DASH (1U << 8)` in `hal.h`, replacing 28 hardcoded key `if`s in `hal_pc_sdl.c` with a `KeyBind` table + `SDL_GameController`, and deleting the `setTimeout` dash hack in `builds/v5/index.html`.
+2. **Audio Zone-Transition Silence Bug (`src/audio/mod_audio.c`):**
+   - **Smoking gun:** `music_fade_target_q16` set to `0` on `MTRANS_FADING_OUT` was **never restored to `255 << 8`** in `MTRANS_FADING_IN`/`MTRANS_PLAYING` → permanent silence after first zone exit!
+   - Also fixed returning during `MTRANS_ATMOSPHERIC_BREATH`, rapid retarget scaling, and stale `gym_phase2_req`.
+   - Standalone round-trip RMS: Village return `2.05 → 1230.03`, rapid ping-pong `0.03 → 1197.53`, Temple `2.06 → 11628.52` (failures `3 → 0`).
+3. **Z-Axis & Dungeon-Return Traps (`src/core/mod_sim.c`):**
+   - Fixed one-way stair trap (`TILE_STAIRS_N_UP` / `TILE_STAIRS_S_DOWN` now bidirectional with exact `(tile_z, tile_z ± 1)` guards).
+   - Fixed Village river bridge Z-axis blocker (`sim_find_bridge_at()` transitions `elevation_z` cleanly between `lower_z` and `upper_z`).
+   - Verified all 13 portals across Village ↔ Temple ↔ Dungeon ↔ Gym.
+4. **Mob AI & Animation Cadence (`src/core/mod_sim.c`, `tests/test_runner.c`):**
+   - Tuned frantic `anim_phase` rates: player walk `+16→+8`, dash `+24→+12`, NPC walk `+12→+6`, plus `sim_enemy_anim_rate()`.
+   - Upgraded `MOB_SLIME` (calm pause + hop chase), `MOB_SCARAB` (corridor skitter + hit-and-flee), `MOB_BAT` (3-tile swoop bursts ignoring `z=0` gaps + pause), `MOB_BONE_GUARD` (frontal Hit 1 shield block + stagger + 24t lunge telegraph), and Stalkers (Trapper 4-tile ahead offset + 18t waypoint pause).
+   - Added `test_mob_ai_and_anim_cadence()`.
+5. **Rich Villager Dialogues (`src/core/npc_data.c`):**
+   - All **32 villagers** (`20` named × `4` + `12` ambient × `3` = **116 printable-ASCII lines**, **8,491 B** ROM, `0 B` BSS).
+   - Added `npc_get_dialogue_count()` & `npc_get_dialogue_line()`.
+6. **Renderer Visual Fixes (`src/gfx/render_sw_4bpp.c`):**
+   - Removed `rsw_boost_vivid_565()` distortion + softened ToD daytime tint.
+   - Inverted `rsw_draw_enemy_rpak`/`rsw_draw_loot_rpak`/`rsw_draw_heart_icon_rpak` to prefer per-asset `fpal`.
+   - Removed opaque tan/olive square glow boxes behind `title.png` braziers.
+   - Fixed hero hair overlay covering eyes (`body_tall` `+2 px`, idle lag `+1 px`).
+   - Moved `split4.png` clock badge off the center divider into P1's top-right corner (`HH:MM` pill).
+   - Guaranteed `TILE_FLOWER` draws `TILE_GRASS` underlay first.
+   - Cataloged real animated strips under `Lantern_Gate_Free/2D_TopDown/` and `Pixel_Particle_FX_Free_Starter_v1.1/`.
+
+### Next Phase (PAUSE FOR USER → HIGH TIER!)
+- User explicitly asked to switch to **High** tier when starting **main village map redesign & placement** (crowded market, fruits/stalls, real houses/trees/transparent props, single big dungeon gate, larger dungeon with fire & `2D_TopDown` FX, and recreating exact pack sprites in native 4bpp C99 format with smooth frame-gen animations).
