@@ -354,3 +354,13 @@ All timestamps are UTC. Secrets, tokens, credentials, and raw private chain-of-t
 - **`mod_sim.c`:** All `ACTOR_NPC` villagers pass-through; party/recruit system removed; `BridgeSpan` always promotes `elevation_z` to `upper_z=1` on entry & crossing; rebalanced dungeon contact damage (mobs `1`, Bone Guard/Boss `2`, Stalker `4`, 4-dir fallback knockback, 75t i-frames); snappier `14`-tick Dash cooldown & never stalls against walls.
 - **`tests/test_runner.c`:** Updated `test_btn_dash()` cooldown assertion (`24U -> 14U`).
 - **Roadmap saved:** [`logs/DESIGN_PIVOT_V7.md`](DESIGN_PIVOT_V7.md) (enterable Home with Mirror+Bed, Community Center, full Blacksmith/Soup/Wizard menus, Dungeon NPC Miners, Dungeon Hideout Barrels, 8–12+ dialogue lines per villager, real re-sliced pack character sprites).
+
+## 2026-12-30 — `builds/v8/` Release (Hero Remake, Home, Community Center, Shops, Fishing, Lava, Barrels & Miners)
+- **Session:** Session 007 (`logs/sessions/session_007_v8_release.md`)
+- **Files Modified/Added:** `src/core/engine_types.h`, `src/core/mod_sim.c`, `src/core/world_maps.c`, `src/gfx/render_sw_4bpp.c`, `tools/map_compiler.py`, `tools/remake_hero_v8.py`, `assets_src/maps/{home,community,village,dungeon_f1}.json`, `assets_src/palettes/master_palettes.json`, `assets_src/tier1_16px/body_{std,tall}.{idx,png}`, `builds/v8/*`, `docs/media/{title,customize,village,split4,v8_hero_anim_6x}.png`, `index.html`, `logs/INDEX.md`, `logs/sessions/session_007_v8_release.md`.
+- **Commands & Exit Codes:**
+  - `make audit` → exit 0 (`PASS: zero forbidden symbols`)
+  - `./build/rpak_packer --manifest ... --out-rpak builds/v8/assets_tier1.rpak ...` → exit 0 (`129.62 KB`, 88 assets, 2807 frames, 70 palettes)
+  - `make test && make san` → exit 0 (`ALL UNIT TESTS PASSED`)
+  - `make previews BUILD_VER=v8 && make wasm BUILD_VER=v8` → exit 0 (`builds/v8/` = `536 KB`)
+- **Rationale:** Completed the full v8 feature, visual, and activity pass requested by the user: replaced Link-green hero with expressive storm-navy/cobalt v8 hero, added enterable Home & Community Center, removed stray road mirrors, added Traveling Merchant Wagon, full shop menus (Smith/Soup/Arcane/Wagon), River Fishing mini-game, animated Dungeon Lava, 8 Hideout Barrels (`AFLAG_HIDDEN`), and 3 independent non-combat NPC Miners (`ACTOR_MINER`).

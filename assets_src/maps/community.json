@@ -1,0 +1,93 @@
+{
+  "name": "community",
+  "template_id": "ROOM_ID_COMMUNITY",
+  "width": 20,
+  "height": 14,
+  "is_dungeon": false,
+  "default_zone": "ZONE_VILLAGE",
+  "default_space": "SPACE_WOOD_INTERIOR",
+  "spawn_x": 9,
+  "spawn_y": 11,
+  "spawn_z": 0,
+  "legend": {
+    "#": {
+      "tile": "TILE_HOUSE_WALL",
+      "elev": 0
+    },
+    "w": {
+      "tile": "TILE_WOOD_FLOOR",
+      "elev": 0
+    },
+    ":": {
+      "tile": "TILE_COBBLESTONE",
+      "elev": 0
+    },
+    "H": {
+      "tile": "TILE_DOOR_HOUSE",
+      "elev": 0
+    },
+    "i": {
+      "tile": "TILE_TORCH",
+      "elev": 0
+    },
+    "Q": {
+      "tile": "TILE_SOUP_POT",
+      "elev": 0
+    },
+    "L": {
+      "tile": "TILE_BARREL",
+      "elev": 0
+    },
+    "P": {
+      "tile": "TILE_PILLAR",
+      "elev": 0
+    },
+    "!": {
+      "tile": "TILE_SIGNPOST",
+      "elev": 0
+    },
+    "*": {
+      "tile": "TILE_FLOWER",
+      "elev": 0
+    }
+  },
+  "grid": [
+    "####################",
+    "#iwwwwwPwwwwPwwwwwi#",
+    "#wwwwwwww!wwwwwwwww#",
+    "#wLwwwwwwwwwwwwwwLw#",
+    "#wwwwww::::::wwwwww#",
+    "#wwPwww:Q::Q:wwwPww#",
+    "#wwwwww::::::wwwwww#",
+    "#wwwwwwww::wwwwwwww#",
+    "#wwwwwwww::wwwwwwww#",
+    "#wwPwwwww::wwwwwPww#",
+    "#w*wwwwww::wwwwww*w#",
+    "#wwwwwwww::wwwwwwww#",
+    "#iwwwwwww::wwwwwwwi#",
+    "#########HH#########"
+  ],
+  "bridges": [],
+  "portals": [
+    {
+      "src_x": 9,
+      "src_y": 13,
+      "dst_room_id": "ROOM_ID_VILLAGE",
+      "dst_x": 49,
+      "dst_y": 41,
+      "dst_z": 0,
+      "dst_dir": "DIR_SOUTH",
+      "is_major_zone": false
+    },
+    {
+      "src_x": 10,
+      "src_y": 13,
+      "dst_room_id": "ROOM_ID_VILLAGE",
+      "dst_x": 49,
+      "dst_y": 41,
+      "dst_z": 0,
+      "dst_dir": "DIR_SOUTH",
+      "is_major_zone": false
+    }
+  ]
+}

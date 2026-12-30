@@ -145,6 +145,14 @@
     "*": {
       "tile": "TILE_FLOWER",
       "elev": 0
+    },
+    "L": {
+      "tile": "TILE_BARREL",
+      "elev": 0
+    },
+    "z": {
+      "tile": "TILE_LAVA",
+      "elev": 0
     }
   },
   "grid": [
@@ -155,16 +163,16 @@
     "WW________sss________i____i________sss________WW",
     "WW_____sssbbbsss________C_______sssbbbsss_____WW",
     "WW____ssbbooobbs_i___P____P___i_sbbooobbss____WW",
-    "WW__issbooooooob________________booooooobssi__WW",
-    "WW___ssbooCoooob________________booooCoobss___WW",
+    "WW__issbooooooob_zz__________zz_booooooobssi__WW",
+    "WW___ssbooCoooob_zz__________zz_booooCoobss___WW",
     "WW___ssboooooobb____i______i____bboooooobss___WW",
     "WW____ssbbooobCb_i____________i_bCbooobbss____WW",
     "WW__i__sssbbbsbs_____P____P_____sbsbbbsss__i__WW",
     "WW____r___srs______________________srs___r____WW",
-    "WW_i____i_____i__________________i_____i____i_WW",
+    "WW_i____i_____iL________________Li_____i____i_WW",
     "WW__________________i______i__________________WW",
-    "WW_______eee________________________eee_______WW",
-    "WW_____eeeeeee_____r________r_____eeeeeee_____WW",
+    "WW_______eee_____zzzz______zzzz_____eee_______WW",
+    "WW_____eeeeeee___zzzz______zzzz___eeeeeee_____WW",
     "WW____eesbsssee______P_____P_____eesssbsee____WW",
     "WW_i__esbCbbbse_i______________i_esbbbCbse__i_WW",
     "WW___eesbbbbbsee______i___i_____eesbbbbbsee___WW",
@@ -174,12 +182,12 @@
     "WW_i__eesssssee_i______________i_eesssssee__i_WW",
     "WW_____eeeeeee______i______i______eeeeeee_____WW",
     "WW_______eee________________________eee_______WW",
-    "WW________r__________P____P__________r________WW",
+    "WW__L_____r__________P____P__________r_____L__WW",
     "WW_i____i_____i__________________i_____i____i_WW",
     "WW____________________________________________WW",
-    "WW____re_____r______P______P______r_____er____WW",
-    "WW___essse____________r__r____________essse___WW",
-    "WW___sssssr_________i_______i________rsssss___WW",
+    "WW____re_____r___~~~P______P~~~___r_____er____WW",
+    "WW___essse_______~~~__r__r__~~~_______essse___WW",
+    "WW___sssssr____L____i_______i___L____rsssss___WW",
     "WW__essssse_____i______________i_____essssse__WW",
     "WW_i_sssssee_________P_____P________eesssss_i_WW",
     "WW___essseeeee____r__________r____eeeeessse___WW",
@@ -190,7 +198,7 @@
     "WW_ieeeCesssssse____i_P__P_i____esssssseCeeei_WW",
     "WW___esessssssse_ee__________ee_esssssssese___WW",
     "WW___eessssssseerse__________sereesssssssee___WW",
-    "WW_____eeeeeee___ee_Pi____iP_ee___eeeeeee_____WW",
+    "WW_____eeeeeee_L_ee_Pi____iP_ee_L_eeeeeee_____WW",
     "WW_______eee__r___r___r__r___r___r__eee_______WW",
     "WW_i______i_____i__i________i__i_____i______i_WW",
     "WW___________________iP__Pi___________________WW",
@@ -364,6 +372,30 @@
       "tile_y": 7,
       "elevation_z": 0,
       "facing_dir": "DIR_SOUTH"
+    },
+    {
+      "actor_kind": "ACTOR_MINER",
+      "subtype": "MINER_DELVER",
+      "tile_x": 9,
+      "tile_y": 26,
+      "elevation_z": 0,
+      "facing_dir": "DIR_NORTH"
+    },
+    {
+      "actor_kind": "ACTOR_MINER",
+      "subtype": "MINER_DELVER",
+      "tile_x": 38,
+      "tile_y": 26,
+      "elevation_z": 0,
+      "facing_dir": "DIR_NORTH"
+    },
+    {
+      "actor_kind": "ACTOR_MINER",
+      "subtype": "MINER_DELVER",
+      "tile_x": 23,
+      "tile_y": 26,
+      "elevation_z": 0,
+      "facing_dir": "DIR_NORTH"
     }
   ]
 }

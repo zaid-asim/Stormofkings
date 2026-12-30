@@ -15,6 +15,7 @@
 #define AFLAG_ALERT        (1U << 3)
 #define AFLAG_ACTION_FIRED (1U << 4)
 #define AFLAG_ENRAGED      (1U << 5)
+#define AFLAG_HIDDEN       (1U << 6)
 
 /* Direction vectors: N, E, S, W */
 static const int16_t k_dir_dx[4] = { 0, 1, 0, -1 };
@@ -945,73 +946,6 @@ static void sim_open_chest_at(EngineContext *ctx, uint8_t player_idx, int16_t cx
     sim_open_dialogue(ctx, msg);
 }
 
-static void sim_try_upgrade_smith(EngineContext *ctx, uint8_t player_idx) {
-    PlayerProfile *prof = &ctx->profiles[player_idx];
-    char msg[96];
-    /* Upgrade sword if lower or equal to pickaxe, else pickaxe */
-    if (prof->sword_tier <= prof->pickaxe_tier && prof->sword_tier < 4U) {
-        uint16_t cost = k_upgrade_costs[prof->sword_tier];
-        if (sim_spend_gems(ctx, player_idx, cost)) {
-            prof->sword_tier++;
-            sim_emit_audio(ctx, AUD_CMD_TRIGGER_FANFARE, 2U, 0U, 0U, 0U);
-            sim_copy_str(msg, sizeof(msg), "Forged Sword Tier ");
-            sim_append_u32(msg, sizeof(msg), prof->sword_tier);
-            sim_append_str(msg, sizeof(msg), ".");
-            sim_open_dialogue(ctx, msg);
-            return;
-        }
-        sim_copy_str(msg, sizeof(msg), "Next Sword: ");
-        sim_append_u32(msg, sizeof(msg), cost);
-        sim_append_str(msg, sizeof(msg), " Gems.");
-        sim_open_dialogue(ctx, msg);
-        return;
-    }
-    if (prof->pickaxe_tier < 4U) {
-        uint16_t cost = k_upgrade_costs[prof->pickaxe_tier];
-        if (sim_spend_gems(ctx, player_idx, cost)) {
-            prof->pickaxe_tier++;
-            sim_emit_audio(ctx, AUD_CMD_TRIGGER_FANFARE, 2U, 0U, 0U, 0U);
-            sim_copy_str(msg, sizeof(msg), "Forged Pickaxe Tier ");
-            sim_append_u32(msg, sizeof(msg), prof->pickaxe_tier);
-            sim_append_str(msg, sizeof(msg), ".");
-            sim_open_dialogue(ctx, msg);
-            return;
-        }
-        sim_copy_str(msg, sizeof(msg), "Next Pickaxe: ");
-        sim_append_u32(msg, sizeof(msg), cost);
-        sim_append_str(msg, sizeof(msg), " Gems.");
-        sim_open_dialogue(ctx, msg);
-        return;
-    }
-    sim_open_dialogue(ctx, "All blades and picks are master-forged.");
-}
-
-static void sim_try_drink_soup(EngineContext *ctx, uint8_t player_idx) {
-    Actor *p = &ctx->players[player_idx];
-    PlayerProfile *prof = &ctx->profiles[player_idx];
-    p->hp = p->max_hp;
-    p->state = STATE_DRINK_SOUP;
-    p->state_timer = 20U;
-    sim_burst_particles(ctx, p->room_id, 6U, p->tile_x, p->tile_y, 6U);
-    if (sim_spend_gems(ctx, player_idx, 25U)) {
-        uint8_t soup = (uint8_t)(1U + ((ctx->world_minute / 30U + player_idx) % 4U));
-        prof->active_soup = soup;
-        prof->soup_charges = 1U;
-        if (soup == 1U) {
-            sim_open_dialogue(ctx, "Spiced Root Soup! Faster digging today.");
-        } else if (soup == 2U) {
-            sim_open_dialogue(ctx, "Whisper-Herb Broth! Quieter steps.");
-        } else if (soup == 3U) {
-            sim_open_dialogue(ctx, "Iron-Bone Stew! Hearts restored & braced.");
-        } else {
-            sim_open_dialogue(ctx, "Swift-Ginger Tea! Faster dash recharge.");
-        }
-        sim_emit_audio(ctx, AUD_CMD_UI_FEEDBACK, SFX_UI_CONFIRM, 0U, 0U, 0U);
-    } else {
-        sim_open_dialogue(ctx, "Warm broth heals you. (25 Gems for buff)");
-    }
-}
-
 static const char *sim_next_npc_dialogue_line(Actor *n, uint8_t npc_id, const NpcDef *def) {
     uint8_t count = npc_get_dialogue_count(npc_id);
     const char *line = NULL;
@@ -1048,11 +982,27 @@ static bool sim_try_interact_tile_or_npc(EngineContext *ctx, uint8_t player_idx)
                 continue;
             }
             if (sim_str_contains_ci(def->name, "Bram")) {
-                sim_try_upgrade_smith(ctx, player_idx);
+                ctx->shop_kind       = 1U;
+                ctx->shop_cursor     = 0U;
+                ctx->shop_player_idx = player_idx;
+                ctx->app_mode        = APP_MODE_SHOP;
+                sim_emit_audio(ctx, AUD_CMD_UI_FEEDBACK, SFX_UI_CONFIRM, 0U, 0U, 0U);
                 return true;
             }
-            if (sim_str_contains_ci(def->name, "Tara")) {
-                sim_try_drink_soup(ctx, player_idx);
+            if (sim_str_contains_ci(def->name, "Martha") || sim_str_contains_ci(def->name, "Tara")) {
+                ctx->shop_kind       = 2U;
+                ctx->shop_cursor     = 0U;
+                ctx->shop_player_idx = player_idx;
+                ctx->app_mode        = APP_MODE_SHOP;
+                sim_emit_audio(ctx, AUD_CMD_UI_FEEDBACK, SFX_UI_CONFIRM, 0U, 0U, 0U);
+                return true;
+            }
+            if (sim_str_contains_ci(def->name, "Vael")) {
+                ctx->shop_kind       = 3U;
+                ctx->shop_cursor     = 0U;
+                ctx->shop_player_idx = player_idx;
+                ctx->app_mode        = APP_MODE_SHOP;
+                sim_emit_audio(ctx, AUD_CMD_UI_FEEDBACK, SFX_UI_CONFIRM, 0U, 0U, 0U);
                 return true;
             }
             if (sim_str_contains_ci(def->name, "Lina")) {
@@ -1070,8 +1020,53 @@ static bool sim_try_interact_tile_or_npc(EngineContext *ctx, uint8_t player_idx)
 
     /* Check interactive tile directly ahead */
     if (map != NULL) {
+        uint16_t ftid = sim_effective_tile_id(map, room, fx, fy);
         if (sim_tile_has_prop(map, room, fx, fy, TMAT_CHEST)) {
             sim_open_chest_at(ctx, player_idx, fx, fy);
+            return true;
+        }
+        if (ftid == TILE_BARREL) {
+            if ((p->actor_flags & AFLAG_HIDDEN) != 0U) {
+                p->actor_flags = (uint8_t)(p->actor_flags & ~AFLAG_HIDDEN);
+                sim_open_dialogue(ctx, "You slip back out of the barrel.");
+            } else {
+                uint8_t k;
+                p->actor_flags |= AFLAG_HIDDEN;
+                for (k = 0U; k < MAX_ENEMIES; k++) {
+                    Actor *en = &ctx->enemies[k];
+                    if ((en->actor_flags & AFLAG_ACTIVE) != 0U && en->kind == ACTOR_STALKER &&
+                        en->owner_id == player_idx) {
+                        en->owner_id = 0xFFU;
+                        sim_set_ai_state(en, AI_PATROL);
+                    }
+                }
+                sim_open_dialogue(ctx, "Hidden in oak barrel. Rest safely; press A or move to exit.");
+            }
+            sim_emit_audio(ctx, AUD_CMD_UI_FEEDBACK, SFX_UI_CONFIRM, 0U, 0U, 0U);
+            return true;
+        }
+        if (ftid == TILE_BED) {
+            p->hp = p->max_hp;
+            sim_save_active_profiles(ctx);
+            sim_emit_audio(ctx, AUD_CMD_PLAY_SFX, SFX_GEM_PICKUP, sim_pan_for_player(ctx, player_idx), 180U, 0U);
+            sim_open_dialogue(ctx, "Rested soundly. Full hearts restored & progress saved.");
+            return true;
+        }
+        if (ftid == TILE_WAGON) {
+            ctx->shop_kind       = 4U;
+            ctx->shop_cursor     = 0U;
+            ctx->shop_player_idx = player_idx;
+            ctx->app_mode        = APP_MODE_SHOP;
+            sim_emit_audio(ctx, AUD_CMD_UI_FEEDBACK, SFX_UI_CONFIRM, 0U, 0U, 0U);
+            return true;
+        }
+        if (ftid == TILE_WATER && p->room_id == ROOM_ID_VILLAGE) {
+            ctx->fish_player_idx = player_idx;
+            ctx->fish_state      = 1U;
+            ctx->fish_timer      = (uint16_t)(55U + (sim_hash_u32(ctx->sim_tick_count + 17U) % 55U));
+            ctx->fish_rarity     = 0U;
+            ctx->app_mode        = APP_MODE_FISHING;
+            sim_emit_audio(ctx, AUD_CMD_PLAY_SFX, SFX_FOOTSTEP, sim_pan_for_player(ctx, player_idx), 140U, 0U);
             return true;
         }
         if (sim_tile_has_prop(map, room, fx, fy, TMAT_MIRROR) ||
@@ -1084,12 +1079,20 @@ static bool sim_try_interact_tile_or_npc(EngineContext *ctx, uint8_t player_idx)
             return true;
         }
         if (sim_tile_has_prop(map, room, fx, fy, TMAT_SOUP_POT)) {
-            sim_try_drink_soup(ctx, player_idx);
+            ctx->shop_kind       = 2U;
+            ctx->shop_cursor     = 0U;
+            ctx->shop_player_idx = player_idx;
+            ctx->app_mode        = APP_MODE_SHOP;
+            sim_emit_audio(ctx, AUD_CMD_UI_FEEDBACK, SFX_UI_CONFIRM, 0U, 0U, 0U);
             return true;
         }
         if (sim_tile_has_prop(map, room, fx, fy, TMAT_FORGE) ||
             sim_tile_has_prop(map, room, fx, fy, TMAT_SHOP_SMITH)) {
-            sim_try_upgrade_smith(ctx, player_idx);
+            ctx->shop_kind       = 1U;
+            ctx->shop_cursor     = 0U;
+            ctx->shop_player_idx = player_idx;
+            ctx->app_mode        = APP_MODE_SHOP;
+            sim_emit_audio(ctx, AUD_CMD_UI_FEEDBACK, SFX_UI_CONFIRM, 0U, 0U, 0U);
             return true;
         }
     }
@@ -1137,7 +1140,8 @@ static bool sim_enemy_in_front_arc(const EngineContext *ctx, const Actor *p) {
     for (i = 0U; i < MAX_ENEMIES; i++) {
         const Actor *e = &ctx->enemies[i];
         bool is_bat;
-        if ((e->actor_flags & AFLAG_ACTIVE) == 0U || e->room_id != p->room_id) {
+        if ((e->actor_flags & AFLAG_ACTIVE) == 0U || e->room_id != p->room_id ||
+            e->kind == ACTOR_MINER) {
             continue;
         }
         is_bat = (e->kind == ACTOR_MOB && sim_ai_subtype(e) == MOB_BAT);
@@ -1175,7 +1179,8 @@ static void sim_try_sword_hit_enemies(EngineContext *ctx, uint8_t player_idx, ui
         Actor *e = &ctx->enemies[i];
         bool in_arc;
         bool is_bat;
-        if ((e->actor_flags & AFLAG_ACTIVE) == 0U || e->room_id != p->room_id) {
+        if ((e->actor_flags & AFLAG_ACTIVE) == 0U || e->room_id != p->room_id ||
+            e->kind == ACTOR_MINER) {
             continue;
         }
         is_bat = (e->kind == ACTOR_MOB && sim_ai_subtype(e) == MOB_BAT);
@@ -1513,6 +1518,7 @@ static void sim_try_start_step(EngineContext *ctx, Actor *a, uint8_t dir, bool i
     a->state         = is_dash ? STATE_DASH : STATE_WALK;
 
     if (a->kind == ACTOR_PLAYER) {
+        a->actor_flags = (uint8_t)(a->actor_flags & ~AFLAG_HIDDEN);
         if (is_dash) {
             uint8_t cd = 14U;
             if (ctx->profiles[a->owner_id].active_soup == 4U) {
@@ -1583,10 +1589,11 @@ static void sim_update_player(EngineContext *ctx, uint8_t idx) {
 
     p->anim_ticks++;
 
-    /* Automatic passive health regeneration (+2 HP = 1 full heart) */
+    /* Automatic passive health regeneration (+2 HP = 1 full heart; 3x faster inside Hideout Barrel!) */
     if (p->hp > 0U && p->hp < p->max_hp &&
         p->state != STATE_DOWNED && p->state != STATE_FAINTED) {
-        uint32_t regen_period = (p->room_id == ROOM_ID_DUNGEON_F1) ? 540U : 300U;
+        uint32_t regen_period = ((p->actor_flags & AFLAG_HIDDEN) != 0U) ? 180U :
+                                ((p->room_id == ROOM_ID_DUNGEON_F1) ? 540U : 300U);
         if ((p->anim_ticks % regen_period) == 0U) {
             uint8_t next_hp = (uint8_t)(p->hp + 2U);
             p->hp = (next_hp > p->max_hp) ? p->max_hp : next_hp;
@@ -2030,12 +2037,40 @@ static void sim_update_enemies(EngineContext *ctx) {
             }
         }
 
-        /* Damage any living player on same tile/elevation */
+        /* INDEPENDENT DUNGEON NPC MINER: wanders & digs walls (NO gems, NO chests, NO combat!) */
+        if (e->kind == ACTOR_MINER) {
+            if (e->step_progress == 0U && (ctx->sim_tick_count % 28U) == ((uint32_t)i * 7U % 28U)) {
+                uint8_t d;
+                bool dug = false;
+                for (d = 0U; d < 4U; d++) {
+                    int16_t dx_t = (int16_t)(e->tile_x + k_dir_dx[d]);
+                    int16_t dy_t = (int16_t)(e->tile_y + k_dir_dy[d]);
+                    if (sim_tile_has_prop(map, room, dx_t, dy_t, TMAT_DIGGABLE) &&
+                        !sim_tile_has_prop(map, room, dx_t, dy_t, TMAT_CHEST)) {
+                        uint16_t tidx = (uint16_t)((uint16_t)dy_t * (uint16_t)map->width + (uint16_t)dx_t);
+                        e->facing_dir = d;
+                        room_set_dug(room, tidx);
+                        sim_burst_particles(ctx, e->room_id, 2U, dx_t, dy_t, 3U);
+                        dug = true;
+                        break;
+                    }
+                }
+                if (!dug) {
+                    uint8_t md = (uint8_t)(sim_hash_u32(ctx->sim_tick_count + (uint32_t)i * 19U) & 3U);
+                    sim_try_start_step(ctx, e, md, false);
+                }
+            }
+            continue;
+        }
+
+        /* Damage any living unhidden player on same tile/elevation */
         {
             uint8_t p_idx;
             for (p_idx = 0U; p_idx < ctx->local_players; p_idx++) {
                 Actor *pl = &ctx->players[p_idx];
-                if ((pl->actor_flags & AFLAG_ACTIVE) == 0U || pl->state == STATE_DOWNED ||
+                if ((pl->actor_flags & AFLAG_ACTIVE) == 0U ||
+                    (pl->actor_flags & AFLAG_HIDDEN) != 0U ||
+                    pl->state == STATE_DOWNED ||
                     pl->room_id != e->room_id || pl->elevation_z != e->elevation_z) {
                     continue;
                 }
@@ -2077,11 +2112,13 @@ static void sim_update_enemies(EngineContext *ctx) {
                 continue;
             }
 
-            /* Find closest living player in LOS */
+            /* Find closest living unhidden player in LOS */
             for (p_idx = 0U; p_idx < ctx->local_players; p_idx++) {
                 Actor *pl = &ctx->players[p_idx];
                 uint16_t d;
-                if ((pl->actor_flags & AFLAG_ACTIVE) == 0U || pl->state == STATE_DOWNED ||
+                if ((pl->actor_flags & AFLAG_ACTIVE) == 0U ||
+                    (pl->actor_flags & AFLAG_HIDDEN) != 0U ||
+                    pl->state == STATE_DOWNED ||
                     pl->room_id != e->room_id || pl->elevation_z != e->elevation_z) {
                     continue;
                 }
@@ -2824,6 +2861,221 @@ static void sim_tick_menu(EngineContext *ctx) {
     }
 }
 
+static uint8_t sim_shop_item_count(uint8_t shop_kind) {
+    if (shop_kind == 1U) { return 4U; } /* Smith: Sword, Pickaxe, Armor, Leave */
+    if (shop_kind == 2U) { return 5U; } /* Soup: 4 soups + Leave */
+    if (shop_kind == 3U) { return 3U; } /* Wizard: +Max Heart, Full Heal, Leave */
+    return 3U;                          /* Wagon: Cheaper Tonic, Flask, Leave */
+}
+
+static void sim_tick_shop(EngineContext *ctx) {
+    PlayerInputState *in = &ctx->inputs[0];
+    uint8_t pidx = (ctx->shop_player_idx < ctx->local_players) ? ctx->shop_player_idx : 0U;
+    PlayerProfile *prof = &ctx->profiles[pidx];
+    Actor *p = &ctx->players[pidx];
+    uint8_t count = sim_shop_item_count(ctx->shop_kind);
+
+    if (input_just_pressed(in, BTN_UP)) {
+        ctx->shop_cursor = (uint8_t)((ctx->shop_cursor + count - 1U) % count);
+        sim_emit_audio(ctx, AUD_CMD_UI_FEEDBACK, SFX_UI_CURSOR, 0U, 0U, 0U);
+        return;
+    }
+    if (input_just_pressed(in, BTN_DOWN)) {
+        ctx->shop_cursor = (uint8_t)((ctx->shop_cursor + 1U) % count);
+        sim_emit_audio(ctx, AUD_CMD_UI_FEEDBACK, SFX_UI_CURSOR, 0U, 0U, 0U);
+        return;
+    }
+    if (input_just_pressed(in, BTN_B) || input_just_pressed(in, BTN_START)) {
+        ctx->app_mode = APP_MODE_PLAY;
+        sim_emit_audio(ctx, AUD_CMD_UI_FEEDBACK, SFX_UI_CANCEL, 0U, 0U, 0U);
+        return;
+    }
+    if (!input_just_pressed(in, BTN_A)) {
+        return;
+    }
+
+    if (ctx->shop_cursor == (uint8_t)(count - 1U)) {
+        ctx->app_mode = APP_MODE_PLAY;
+        sim_emit_audio(ctx, AUD_CMD_UI_FEEDBACK, SFX_UI_CONFIRM, 0U, 0U, 0U);
+        return;
+    }
+
+    if (ctx->shop_kind == 1U) {
+        /* Bram's Blacksmith */
+        if (ctx->shop_cursor == 0U) {
+            if (prof->sword_tier >= 4U) {
+                sim_open_dialogue(ctx, "Sword is already masterwork tier!");
+            } else {
+                uint16_t cost = k_upgrade_costs[prof->sword_tier];
+                if (sim_spend_gems(ctx, pidx, cost)) {
+                    prof->sword_tier++;
+                    ctx->save_dirty = 1U;
+                    sim_emit_audio(ctx, AUD_CMD_PLAY_SFX, SFX_GEM_PICKUP, 128U, 220U, 0U);
+                    sim_open_dialogue(ctx, "Bram tempered your sword blade!");
+                } else {
+                    sim_open_dialogue(ctx, "Need more gems for that upgrade.");
+                }
+            }
+        } else if (ctx->shop_cursor == 1U) {
+            if (prof->pickaxe_tier >= 4U) {
+                sim_open_dialogue(ctx, "Pickaxe is already masterwork tier!");
+            } else {
+                uint16_t cost = k_upgrade_costs[prof->pickaxe_tier];
+                if (sim_spend_gems(ctx, pidx, cost)) {
+                    prof->pickaxe_tier++;
+                    ctx->save_dirty = 1U;
+                    sim_emit_audio(ctx, AUD_CMD_PLAY_SFX, SFX_GEM_PICKUP, 128U, 220U, 0U);
+                    sim_open_dialogue(ctx, "Bram reinforced your pickaxe head!");
+                } else {
+                    sim_open_dialogue(ctx, "Need more gems for that upgrade.");
+                }
+            }
+        } else if (ctx->shop_cursor == 2U) {
+            if (prof->armor_tier >= 4U) {
+                sim_open_dialogue(ctx, "Armor is already masterwork tier!");
+            } else {
+                uint16_t cost = k_upgrade_costs[prof->armor_tier];
+                if (sim_spend_gems(ctx, pidx, cost)) {
+                    prof->armor_tier++;
+                    ctx->save_dirty = 1U;
+                    sim_emit_audio(ctx, AUD_CMD_PLAY_SFX, SFX_GEM_PICKUP, 128U, 220U, 0U);
+                    sim_open_dialogue(ctx, "Bram fitted stronger armor plates!");
+                } else {
+                    sim_open_dialogue(ctx, "Need more gems for that upgrade.");
+                }
+            }
+        }
+    } else if (ctx->shop_kind == 2U) {
+        /* Martha's Soup Pavilion */
+        static const uint16_t k_soup_costs[4] = { 25U, 30U, 35U, 25U };
+        static const char *const k_soup_msgs[4] = {
+            "Spiced Root Soup! Dig speed up.",
+            "Whisper-Herb Broth! Quieter steps.",
+            "Hearty Grain Stew! Extra armor.",
+            "Swift-Ginger Tea! Faster dash."
+        };
+        uint8_t sidx = ctx->shop_cursor;
+        if (sidx < 4U) {
+            if (sim_spend_gems(ctx, pidx, k_soup_costs[sidx])) {
+                prof->active_soup  = (uint8_t)(sidx + 1U);
+                prof->soup_charges = 3U;
+                p->hp = (uint8_t)((p->hp + 4U > p->max_hp) ? p->max_hp : (p->hp + 4U));
+                ctx->save_dirty = 1U;
+                sim_emit_audio(ctx, AUD_CMD_PLAY_SFX, SFX_GEM_PICKUP, 128U, 200U, 0U);
+                sim_open_dialogue(ctx, k_soup_msgs[sidx]);
+            } else {
+                sim_open_dialogue(ctx, "Not enough gems for warm soup.");
+            }
+        }
+    } else if (ctx->shop_kind == 3U) {
+        /* Elder Vael / Arcane Shop */
+        if (ctx->shop_cursor == 0U) {
+            if (prof->max_hp >= 24U) {
+                sim_open_dialogue(ctx, "Your vitality is already at its peak.");
+            } else if (sim_spend_gems(ctx, pidx, 120U)) {
+                prof->max_hp = (uint8_t)(prof->max_hp + 2U);
+                p->max_hp    = prof->max_hp;
+                p->hp        = p->max_hp;
+                ctx->save_dirty = 1U;
+                sim_emit_audio(ctx, AUD_CMD_PLAY_SFX, SFX_GEM_PICKUP, 128U, 230U, 0U);
+                sim_open_dialogue(ctx, "Gained +1 Max Heart Container!");
+            } else {
+                sim_open_dialogue(ctx, "Need 120 gems for a Heart Vessel.");
+            }
+        } else if (ctx->shop_cursor == 1U) {
+            if (sim_spend_gems(ctx, pidx, 40U)) {
+                p->hp = p->max_hp;
+                sim_emit_audio(ctx, AUD_CMD_PLAY_SFX, SFX_GEM_PICKUP, 128U, 210U, 0U);
+                sim_open_dialogue(ctx, "Full Elixir restored every heart.");
+            } else {
+                sim_open_dialogue(ctx, "Need 40 gems for the Full Elixir.");
+            }
+        }
+    } else {
+        /* Traveling Merchant Wagon (cheaper potions than market!) */
+        if (ctx->shop_cursor == 0U) {
+            if (sim_spend_gems(ctx, pidx, 15U)) {
+                uint8_t next_hp = (uint8_t)(p->hp + 6U);
+                p->hp = (next_hp > p->max_hp) ? p->max_hp : next_hp;
+                sim_emit_audio(ctx, AUD_CMD_PLAY_SFX, SFX_GEM_PICKUP, 128U, 200U, 0U);
+                sim_open_dialogue(ctx, "Wagon Tonic: +3 hearts (bargain!)");
+            } else {
+                sim_open_dialogue(ctx, "Need 15 gems for Wagon Tonic.");
+            }
+        } else if (ctx->shop_cursor == 1U) {
+            if (sim_spend_gems(ctx, pidx, 25U)) {
+                p->hp = p->max_hp;
+                sim_emit_audio(ctx, AUD_CMD_PLAY_SFX, SFX_GEM_PICKUP, 128U, 215U, 0U);
+                sim_open_dialogue(ctx, "Road Flask: all hearts restored!");
+            } else {
+                sim_open_dialogue(ctx, "Need 25 gems for Road Flask.");
+            }
+        }
+    }
+    ctx->app_mode = APP_MODE_PLAY;
+}
+
+static void sim_tick_fishing(EngineContext *ctx) {
+    PlayerInputState *in = &ctx->inputs[0];
+    uint8_t pidx = (ctx->fish_player_idx < ctx->local_players) ? ctx->fish_player_idx : 0U;
+
+    if (input_just_pressed(in, BTN_B) || input_just_pressed(in, BTN_START)) {
+        ctx->fish_state = 0U;
+        ctx->app_mode   = APP_MODE_PLAY;
+        sim_emit_audio(ctx, AUD_CMD_UI_FEEDBACK, SFX_UI_CANCEL, 0U, 0U, 0U);
+        return;
+    }
+
+    if (ctx->fish_state == 1U) {
+        /* Waiting for a bite */
+        if (ctx->fish_timer > 0U) {
+            ctx->fish_timer--;
+        } else {
+            uint32_t h = sim_hash_u32(ctx->sim_tick_count * 2654435761U + pidx);
+            uint32_t roll = h % 100U;
+            ctx->fish_rarity = (roll < 45U) ? 0U :
+                               ((roll < 75U) ? 1U :
+                                ((roll < 92U) ? 2U : 3U));
+            ctx->fish_state  = 2U;
+            ctx->fish_timer  = 65U; /* ~1.1 s reaction window */
+            sim_emit_audio(ctx, AUD_CMD_PLAY_SFX, SFX_STALKER_ALERT, 128U, 190U, 0U);
+        }
+        if (input_just_pressed(in, BTN_A)) {
+            ctx->fish_state = 0U;
+            ctx->app_mode   = APP_MODE_PLAY;
+            sim_open_dialogue(ctx, "Pulled too early! Wait for the bite.");
+        }
+    } else if (ctx->fish_state == 2U) {
+        /* Bite window active */
+        if (input_just_pressed(in, BTN_A)) {
+            static const uint16_t k_fish_gems[4] = { 5U, 12U, 25U, 50U };
+            static const char *const k_fish_msg[4] = {
+                "Caught a River Minnow! +5 Gems.",
+                "Caught a Silver Perch! +12 Gems.",
+                "Caught a Golden Carp! +25 Gems.",
+                "Caught a Relic Koi! +50 Gems."
+            };
+            uint8_t r = (ctx->fish_rarity < 4U) ? ctx->fish_rarity : 0U;
+            sim_add_gems(ctx, pidx, k_fish_gems[r]);
+            ctx->save_dirty = 1U;
+            ctx->fish_state = 0U;
+            ctx->app_mode   = APP_MODE_PLAY;
+            sim_emit_audio(ctx, AUD_CMD_PLAY_SFX, SFX_GEM_PICKUP, 128U, 230U, 0U);
+            sim_open_dialogue(ctx, k_fish_msg[r]);
+            return;
+        }
+        if (ctx->fish_timer > 0U) {
+            ctx->fish_timer--;
+        } else {
+            ctx->fish_state = 0U;
+            ctx->app_mode   = APP_MODE_PLAY;
+            sim_open_dialogue(ctx, "The fish slipped off the hook.");
+        }
+    } else {
+        ctx->app_mode = APP_MODE_PLAY;
+    }
+}
+
 /* =========================================================================
  * Public API Implementation
  * ========================================================================= */
@@ -3453,6 +3705,14 @@ void sim_tick_60hz(EngineContext *ctx) {
     }
     if (ctx->app_mode == APP_MODE_MENU) {
         sim_tick_menu(ctx);
+        return;
+    }
+    if (ctx->app_mode == APP_MODE_SHOP) {
+        sim_tick_shop(ctx);
+        return;
+    }
+    if (ctx->app_mode == APP_MODE_FISHING) {
+        sim_tick_fishing(ctx);
         return;
     }
 

@@ -65,6 +65,11 @@ TILE_ENUM = [
     "TILE_GYM_FLOOR",
     "TILE_SIGNPOST",
     "TILE_FLOWER",
+    "TILE_BARREL",
+    "TILE_LAVA",
+    "TILE_BED",
+    "TILE_WAGON",
+    "TILE_WOOD_FLOOR",
 ]
 TILE_ID_MAP = {name: idx for idx, name in enumerate(TILE_ENUM)}
 
@@ -81,6 +86,8 @@ ROOM_MAP = {
     "ROOM_ID_DUNGEON_F1": 1,
     "ROOM_ID_TEMPLE": 2,
     "ROOM_ID_GYM": 3,
+    "ROOM_ID_HOME": 4,
+    "ROOM_ID_COMMUNITY": 5,
 }
 
 ZONE_MAP = {
@@ -99,6 +106,7 @@ SPACE_MAP = {
 ACTOR_KIND_MAP = {
     "ACTOR_STALKER": 2,
     "ACTOR_MOB": 3,
+    "ACTOR_MINER": 5,
 }
 
 SUBTYPE_MAP = {
@@ -109,6 +117,7 @@ SUBTYPE_MAP = {
     "MOB_SCARAB": 1,
     "MOB_BAT": 2,
     "MOB_BONE_GUARD": 3,
+    "MINER_DELVER": 0,
 }
 
 # TileCell flag bits
@@ -174,6 +183,11 @@ TILE_DEFS: Dict[str, Tuple[str, int, int, int, int, str, int]] = {
     "TILE_GYM_FLOOR": ("0U", 0, 0, 1, 0, "DIR_NONE", 0),
     "TILE_SIGNPOST": ("TMAT_SOLID", TMAT_SOLID, 0, 1, 0, "DIR_NONE", 0),
     "TILE_FLOWER": ("0U", 0, 0, 1, 0, "DIR_NONE", 0),
+    "TILE_BARREL": ("TMAT_SOLID", TMAT_SOLID, 0, 1, 0, "DIR_NONE", 0),
+    "TILE_LAVA": ("TMAT_SOLID", TMAT_SOLID, 0, 1, 0, "DIR_NONE", 0),
+    "TILE_BED": ("TMAT_SOLID", TMAT_SOLID, 0, 1, 0, "DIR_NONE", 0),
+    "TILE_WAGON": ("TMAT_SOLID", TMAT_SOLID, 0, 1, 0, "DIR_NONE", 0),
+    "TILE_WOOD_FLOOR": ("0U", 0, 0, 1, 0, "DIR_NONE", 0),
 }
 
 
@@ -281,7 +295,7 @@ def load_and_validate_maps() -> List[dict]:
             raise SystemExit(f"ERROR: Duplicate template_id {tid_name} in {jf.name}")
         maps_by_id[tid] = data
 
-    # Ensure all 4 required templates exist
+    # Ensure all 6 required templates exist
     for rname, rid in ROOM_MAP.items():
         if rid not in maps_by_id:
             raise SystemExit(f"ERROR: Missing required room template {rname} (id={rid})")

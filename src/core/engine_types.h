@@ -60,7 +60,7 @@
 
 /* Hard pool capacities */
 #define MAX_LOCAL_PLAYERS         4U
-#define MAX_ACTIVE_ROOMS          4U
+#define MAX_ACTIVE_ROOMS          6U
 #define MAX_MAP_WIDTH             64U
 #define MAX_MAP_HEIGHT            64U
 #define MAX_DUNGEON_DIM           48U
@@ -92,7 +92,8 @@ enum {
     ACTOR_NPC     = 1,
     ACTOR_STALKER = 2,
     ACTOR_MOB     = 3,
-    ACTOR_BOSS    = 4
+    ACTOR_BOSS    = 4,
+    ACTOR_MINER   = 5
 };
 
 /* Actor states */
@@ -142,7 +143,9 @@ enum {
     ROOM_ID_VILLAGE    = 0,
     ROOM_ID_DUNGEON_F1 = 1,
     ROOM_ID_TEMPLE     = 2,
-    ROOM_ID_GYM        = 3
+    ROOM_ID_GYM        = 3,
+    ROOM_ID_HOME       = 4,
+    ROOM_ID_COMMUNITY  = 5
 };
 
 /* Audio command types & zones */
@@ -267,6 +270,11 @@ enum {
     TILE_GYM_FLOOR,
     TILE_SIGNPOST,
     TILE_FLOWER,
+    TILE_BARREL,
+    TILE_LAVA,
+    TILE_BED,
+    TILE_WAGON,
+    TILE_WOOD_FLOOR,
     TILE_MAT_COUNT
 };
 
@@ -544,7 +552,9 @@ enum {
     APP_MODE_TITLE     = 0,
     APP_MODE_PLAY      = 1,
     APP_MODE_CUSTOMIZE = 2,
-    APP_MODE_MENU      = 3
+    APP_MODE_MENU      = 3,
+    APP_MODE_SHOP      = 4,
+    APP_MODE_FISHING   = 5
 };
 
 /* Per-player input history for edge detection & double-tap dash */
@@ -607,6 +617,15 @@ typedef struct EngineContext {
     uint8_t  custom_field;
     uint8_t  title_cursor;
     uint8_t  ambience_tick;
+
+    /* Interactive Shop & Fishing mini-game state (compact, 0 B Actor overhead) */
+    uint8_t  shop_kind;        /* 0=none, 1=Smith, 2=Soup, 3=Wizard, 4=Traveling Wagon */
+    uint8_t  shop_cursor;
+    uint8_t  shop_player_idx;
+    uint8_t  fish_state;       /* 0=idle, 1=waiting, 2=bite!, 3=caught, 4=missed */
+    uint16_t fish_timer;
+    uint8_t  fish_player_idx;
+    uint8_t  fish_rarity;      /* 0=Minnow(5g), 1=Perch(12g), 2=Carp(25g), 3=Relic Koi(50g) */
 
     /* Core world & entity pools inside SessionArena */
     RoomInstance     rooms[MAX_ACTIVE_ROOMS];
