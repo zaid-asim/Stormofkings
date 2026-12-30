@@ -9,6 +9,7 @@
 #include "mod_assets.h"
 #include "render_sw_4bpp.h"
 #include "mod_audio.h"
+#include "mod_net.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -891,6 +892,97 @@ static int test_dungeon_roundtrip_and_audio_zone(void) {
     return 0;
 }
 
+static int test_netcode_and_v1_features(void) {
+    uint8_t pkt[NET_MAX_PACKET_BYTES];
+    NetHeader hdr;
+    NetPlayerInput mux[4];
+    uint16_t len;
+    uint8_t i;
+
+    /* 1. Verify HELLO / CRC16 integrity & tamper rejection */
+    len = net_encode_hello(pkt, (uint16_t)sizeof(pkt), 1U, "ZASIM1", 4U);
+    TEST_ASSERT(len == 16U, "HELLO packet must be 16 B");
+    TEST_ASSERT(net_validate_and_decode_header(pkt, len, &hdr) == NET_OK, "HELLO CRC16 must validate");
+    pkt[9] ^= 0x01U;
+    TEST_ASSERT(net_validate_and_decode_header(pkt, len, &hdr) == NET_ERR_CRC, "Tampered packet must fail CRC16");
+
+    /* 2. Verify 4P split-screen multiplexing packet */
+    for (i = 0U; i < 4U; i++) {
+        mux[i].local_slot = i;
+        mux[i].room_id = ROOM_ID_RESTAURANT;
+        mux[i].pad_bits = BTN_A | BTN_RIGHT;
+        mux[i].facing_dir = DIR_EAST;
+        mux[i].flags = 0U;
+        mux[i].client_tick16 = 42U;
+        TEST_ASSERT(net_validate_player_input(&mux[i]), "Valid player input must pass");
+    }
+    mux[0].pad_bits = 0x8000U;
+    TEST_ASSERT(!net_validate_player_input(&mux[0]), "Invalid reserved button bit must be rejected");
+    mux[0].pad_bits = BTN_A;
+    len = net_encode_input_mux(pkt, (uint16_t)sizeof(pkt), 2U, 1U, mux, 4U);
+    TEST_ASSERT(len == (NET_HEADER_BYTES + 2U + 4U * NET_PLAYER_INPUT_BYTES), "4P MUX length mismatch");
+    TEST_ASSERT(net_validate_and_decode_header(pkt, len, &hdr) == NET_OK, "4P MUX CRC16 must validate");
+
+    /* 3. Verify anti-teleport step check */
+    TEST_ASSERT(net_validate_move_step(10, 10, 11, 10), "1-tile walk must pass");
+    TEST_ASSERT(net_validate_move_step(10, 10, 12, 10), "2-tile dash/knockback must pass");
+    TEST_ASSERT(!net_validate_move_step(10, 10, 20, 10), "10-tile teleport hack must be rejected");
+    TEST_ASSERT(!net_validate_move_step(0, 0, -1, 0), "Negative tile coordinate must be rejected");
+
+    /* 4. Verify Restaurant room & Trade / Minigame / Loading / Cutscene modes */
+    {
+        size_t total = ARENA_TOTAL_TIER1_BYTES + 64U;
+        uint8_t *block = (uint8_t *)calloc(1U, total);
+        EngineContext *ctx;
+        uint16_t pads[4] = { 0U, 0U, 0U, 0U };
+        uint16_t start_gems;
+        TEST_ASSERT(block != NULL, "calloc failed");
+        ctx = (EngineContext *)(block + ARENA_PERMANENT_BYTES);
+        TEST_ASSERT(engine_init(ctx, block, ARENA_TOTAL_TIER1_BYTES, NULL, NULL, NULL, NULL), "engine_init failed");
+        sim_start_new_game(ctx, 1U);
+        TEST_ASSERT(world_get_map_template(ROOM_ID_RESTAURANT) != NULL, "ROOM_ID_RESTAURANT map must exist");
+
+        /* Trade anti-exploit: cannot buy with 0 gems or sell with 0 stock */
+        ctx->profiles[0].gems_unbanked = 0U;
+        ctx->profiles[0].gems_banked = 0U;
+        ctx->trade_stock[0] = 0U;
+        ctx->trade_cursor = 0U;
+        ctx->app_mode = APP_MODE_TRADE;
+        pads[0] = BTN_A;
+        engine_step_frame(ctx, SIM_TICK_US, pads, 1U);
+        TEST_ASSERT(ctx->trade_stock[0] == 0U, "Trade buy with 0 gems must fail");
+        pads[0] = BTN_RIGHT;
+        engine_step_frame(ctx, SIM_TICK_US, pads, 1U);
+        TEST_ASSERT(ctx->profiles[0].gems_unbanked == 0U, "Trade sell with 0 stock must fail");
+
+        /* Trade valid buy -> stock++ and gems strictly decrease */
+        ctx->profiles[0].gems_unbanked = 100U;
+        start_gems = ctx->profiles[0].gems_unbanked;
+        pads[0] = 0U;
+        engine_step_frame(ctx, SIM_TICK_US, pads, 1U);
+        pads[0] = BTN_A;
+        engine_step_frame(ctx, SIM_TICK_US, pads, 1U);
+        TEST_ASSERT(ctx->trade_stock[0] == 1U && ctx->profiles[0].gems_unbanked < start_gems,
+                    "Valid trade buy must deduct gems and grant 1 stock");
+
+        /* Loading -> Cutscene skip */
+        ctx->loading_ticks = 2U;
+        ctx->loading_next_mode = APP_MODE_CUTSCENE;
+        ctx->cutscene_ticks = 60U;
+        ctx->app_mode = APP_MODE_LOADING;
+        pads[0] = 0U;
+        engine_step_frame(ctx, SIM_TICK_US, pads, 1U);
+        engine_step_frame(ctx, SIM_TICK_US, pads, 1U);
+        TEST_ASSERT(ctx->app_mode == APP_MODE_CUTSCENE, "Loading must transition to Cutscene");
+        pads[0] = BTN_A;
+        engine_step_frame(ctx, SIM_TICK_US, pads, 1U);
+        TEST_ASSERT(ctx->app_mode == APP_MODE_PLAY, "Cutscene must be skippable with A");
+
+        free(block);
+    }
+    return 0;
+}
+
 int main(void) {
     int fails = 0;
     fails += test_sizes_and_arenas();
@@ -905,6 +997,7 @@ int main(void) {
     fails += test_dialogue_cycling();
     fails += test_btn_dash();
     fails += test_dungeon_roundtrip_and_audio_zone();
+    fails += test_netcode_and_v1_features();
     if (fails == 0) {
         printf("ALL UNIT TESTS PASSED\n");
         return 0;

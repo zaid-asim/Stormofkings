@@ -371,6 +371,16 @@
       "dst_z": 0,
       "dst_dir": "DIR_NORTH",
       "is_major_zone": false
+    },
+    {
+      "src_x": 39,
+      "src_y": 19,
+      "dst_room_id": "ROOM_ID_RESTAURANT",
+      "dst_x": 9,
+      "dst_y": 12,
+      "dst_z": 0,
+      "dst_dir": "DIR_NORTH",
+      "is_major_zone": false
     }
   ]
 }

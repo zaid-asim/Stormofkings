@@ -60,7 +60,7 @@
 
 /* Hard pool capacities */
 #define MAX_LOCAL_PLAYERS         4U
-#define MAX_ACTIVE_ROOMS          6U
+#define MAX_ACTIVE_ROOMS          7U
 #define MAX_MAP_WIDTH             64U
 #define MAX_MAP_HEIGHT            64U
 #define MAX_DUNGEON_DIM           48U
@@ -145,7 +145,8 @@ enum {
     ROOM_ID_TEMPLE     = 2,
     ROOM_ID_GYM        = 3,
     ROOM_ID_HOME       = 4,
-    ROOM_ID_COMMUNITY  = 5
+    ROOM_ID_COMMUNITY  = 5,
+    ROOM_ID_RESTAURANT = 6
 };
 
 /* Audio command types & zones */
@@ -556,7 +557,11 @@ enum {
     APP_MODE_MENU      = 3,
     APP_MODE_SHOP      = 4,
     APP_MODE_FISHING   = 5,
-    APP_MODE_BARREL    = 6
+    APP_MODE_BARREL    = 6,
+    APP_MODE_TRADE     = 7, /* Caravan Export-Import Trade Market */
+    APP_MODE_MINIGAME  = 8, /* Anvil Rhythm / Tavern Dice minigames */
+    APP_MODE_CUTSCENE  = 9, /* Dawn Arrival / Descent cinema letterbox */
+    APP_MODE_LOADING   = 10 /* Smooth zone transition crest screen */
 };
 
 /* Per-player input history for edge detection & double-tap dash */
@@ -642,6 +647,23 @@ typedef struct EngineContext {
     uint8_t  quest_progress;
     uint8_t  quest_goal;
     uint16_t quest_reward;
+
+    /* v1.0 Grand Expansion state (strictly compact, single static dungeon!) */
+    uint8_t  trade_stock[5];    /* Timber, Ore, Spice, Silk, Salt */
+    uint8_t  trade_cursor;      /* 0..5 */
+    uint8_t  mini_kind;         /* 1=Anvil Rhythm, 2=Tavern Dice */
+    uint8_t  mini_phase;        /* animation/cursor phase */
+    uint8_t  mini_score;        /* hits or last roll */
+    uint8_t  mini_cursor;       /* wager/strike selector */
+    uint8_t  mini_target;       /* target beat/roll */
+    uint8_t  tonic_count;       /* portable healing tonics (0..9) */
+    uint8_t  pvp_wins[MAX_LOCAL_PLAYERS]; /* best-of-3 arena wins */
+    uint8_t  cutscene_id;       /* 0=none, 1=Dawn Arrival, 2=Deep Descent */
+    uint16_t cutscene_ticks;    /* remaining cinema ticks */
+    uint8_t  loading_ticks;     /* brief smooth transition crest ticks */
+    uint8_t  loading_next_mode; /* mode restored when loading completes */
+    uint16_t anvil_buff_ticks;  /* tempered blade bonus duration */
+    uint32_t quest_completed_mask; /* anti-dup claim flags */
 
     /* Core world & entity pools inside SessionArena */
     RoomInstance     rooms[MAX_ACTIVE_ROOMS];

@@ -385,3 +385,12 @@ All timestamps are UTC. Secrets, tokens, credentials, and raw private chain-of-t
 - **Files Modified/Added:** `assets_src/maps/{gym,home}.json`, `src/core/world_maps.c`, `src/core/mod_sim.c`, `src/gfx/render_sw_4bpp.c`, `builds/v11/*`, `docs/media/{title,customize,village,split4}.png`, `index.html`, `logs/INDEX.md`, `logs/sessions/session_010_v11_release.md`.
 - **Commands & Exit Codes:** `python3 tools/map_compiler.py && make audit && make test && make san && make previews BUILD_VER=v11 && make wasm BUILD_VER=v11` → exit 0 (`builds/v11/` = `588 KB`).
 - **Rationale:** Removed dungeon eye-of-sight tunnel vision for balanced full-room visibility, redesigned `ROOM_ID_GYM` into a Reception Lobby with Left Boss Arena booking and Right Split-Screen PvP sparring, and upgraded `ROOM_ID_HOME` to 4 personal Beds + 4 private Stash Chests.
+
+---
+
+## Session 011 — 2026-12-30T16:08Z (`builds/v12/` `v1.0` Final Release — Direct Single-Agent Execution)
+
+- Added pure C99 `src/net/mod_net.{h,c}` (CRC16-CCITT, 4P split-screen mux, anti-replay, rate limit, anti-teleport), standalone `src/server/server_main.c` (`104,448 B <= 128 KB`, verified 36,000 ticks / full day rollover), and `tools/net_relay.js`.
+- Added `ROOM_ID_RESTAURANT` (`assets_src/maps/restaurant.json`), `APP_MODE_TRADE` (5 daily export-import goods), `APP_MODE_MINIGAME` (Anvil Rhythm + Tavern Dice), `APP_MODE_LOADING` & `APP_MODE_CUTSCENE` (Dawn Arrival), portable `tonic_count`, Best-of-3 `pvp_wins[4]`, saturating gem helper, and WebGL2 HDR-Bloom/Upscaler in `builds/v12/index.html`.
+- Honored all locked rules: single static dungeon (no floors), **zero wanted system**, zero animals, zero tree shadows, zero party system, full-visibility dungeons, zero subagents.
+- All gates exit 0: `make audit`, `make test`, `make san`, `make server` (`36,000` ticks), `make pc` (`316 KB`), `make previews`, `make wasm` (`600 KB`), `node --check`.

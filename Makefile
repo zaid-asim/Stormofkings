@@ -1,7 +1,7 @@
 CC        ?= gcc
 EMCC      ?= emcc
 PYTHON    ?= python3
-BUILD_VER ?= v6
+BUILD_VER ?= v12
 WASM_DIR  := builds/$(BUILD_VER)
 
 ifeq ($(filter v1 v2 v3 v4 v5,$(BUILD_VER)),)
@@ -11,7 +11,7 @@ WASM_PRELOAD := --preload-file $(WASM_DIR)/assets_tier1.rpak@assets_tier1.rpak
 endif
 
 C99_FLAGS := -std=c99 -Wall -Wextra -Werror -pedantic -Wconversion -Wshadow -O2
-INC_FLAGS := -Isrc -Isrc/core -Isrc/hal -Isrc/assets -Isrc/gfx -Isrc/audio -Isrc/persist -Isrc/input
+INC_FLAGS := -Isrc -Isrc/core -Isrc/hal -Isrc/assets -Isrc/gfx -Isrc/audio -Isrc/persist -Isrc/input -Isrc/net
 
 CORE_SRCS := \
 	src/core/arena.c \
@@ -21,13 +21,25 @@ CORE_SRCS := \
 	src/core/mod_sim.c \
 	src/persist/mod_persist.c \
 	src/input/mod_input.c \
+	src/net/mod_net.c \
 	src/assets/mod_assets.c \
 	src/gfx/render_sw_4bpp.c \
 	src/audio/mod_audio.c
 
-.PHONY: all maps assets test san audit wasm pc previews clean
+SERVER_SRCS := \
+	src/core/arena.c \
+	src/core/mod_flowfield.c \
+	src/core/world_maps.c \
+	src/core/npc_data.c \
+	src/core/mod_sim.c \
+	src/persist/mod_persist.c \
+	src/input/mod_input.c \
+	src/net/mod_net.c \
+	src/server/server_main.c
 
-all: maps assets audit test san wasm
+.PHONY: all maps assets test san audit wasm pc server previews clean
+
+all: maps assets audit test san server wasm
 
 maps:
 	$(PYTHON) tools/map_compiler.py
@@ -39,8 +51,8 @@ assets:
 	./build/rpak_packer assets_src/manifest.json $(WASM_DIR)/assets_tier1.rpak src/assets/asset_ids.h
 
 audit:
-	@echo "=== Forbidden-Symbol Audit (src/core/ src/audio/) ==="
-	@if grep -rnE "malloc|calloc|realloc|free\(|float |double |sinf|cosf|sqrtf|math\.h|SDL_|windows\.h|__attribute__" src/core/ src/audio/; then \
+	@echo "=== Forbidden-Symbol Audit (src/core/ src/audio/ src/net/) ==="
+	@if grep -rnE "malloc|calloc|realloc|free\(|float |double |sinf|cosf|sqrtf|math\.h|SDL_|windows\.h|__attribute__" src/core/ src/audio/ src/net/; then \
 		echo "FAIL: forbidden symbol found"; exit 1; \
 	else \
 		echo "PASS: zero forbidden symbols"; \
@@ -78,6 +90,10 @@ wasm:
 pc:
 	mkdir -p build
 	$(CC) $(C99_FLAGS) -DRPAK_DEFAULT_PATH=\"$(WASM_DIR)/assets_tier1.rpak\" $(INC_FLAGS) $(CORE_SRCS) src/hal/hal_pc_sdl.c $$(pkg-config --cflags --libs sdl2) -o build/zaid_asim
+
+server:
+	mkdir -p build
+	$(CC) $(C99_FLAGS) $(INC_FLAGS) $(SERVER_SRCS) -o build/zaid_asim_server
 
 previews:
 	mkdir -p build

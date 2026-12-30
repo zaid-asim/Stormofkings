@@ -89,6 +89,7 @@ ROOM_MAP = {
     "ROOM_ID_GYM": 3,
     "ROOM_ID_HOME": 4,
     "ROOM_ID_COMMUNITY": 5,
+    "ROOM_ID_RESTAURANT": 6,
 }
 
 ZONE_MAP = {

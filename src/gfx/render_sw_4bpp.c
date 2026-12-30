@@ -3322,11 +3322,11 @@ static void rsw_render_shop_overlay(uint16_t *fb, const EngineContext *ctx) {
     static const char *const k_ar_names[4] = { "LEATHER MAIL", "STEEL PLATE", "AEGIS GUARD", "ARMOR MAX" };
     static const char *const k_soup[5]   = { "ROOT SOUP 25G", "HERB BROTH 30G", "GRAIN STEW 35G", "GINGER TEA 25G", "LEAVE" };
     static const char *const k_wizard[4] = { "+MAX HEART 120G", "FULL ELIXIR 40G", "OFFER 3 RELICS", "LEAVE" };
-    static const char *const k_wagon[3]  = { "TONIC +3HP 15G", "ROAD FLASK 25G", "LEAVE" };
+    static const char *const k_wagon[4]  = { "TRAVEL TONIC 12G", "ROAD FLASK 25G", "CARAVAN TRADE", "LEAVE" };
     const char *items[5];
     char smith_buf[3][28];
     const char *title = "TRAVELING WAGON";
-    uint8_t count = 3U;
+    uint8_t count = 4U;
     uint8_t i;
     int32_t box_h;
 
@@ -3351,9 +3351,10 @@ static void rsw_render_shop_overlay(uint16_t *fb, const EngineContext *ctx) {
             smith_buf[si][p] = '\0';
             items[si] = smith_buf[si];
         }
-        items[3] = "LEAVE";
+        items[3] = "ANVIL RHYTHM";
+        items[4] = "LEAVE";
         title = "BRAM BLACKSMITH";
-        count = 4U;
+        count = 5U;
     } else if (ctx->shop_kind == 2U) {
         title = "SOUP PAVILION";
         for (i = 0U; i < 5U; i++) { items[i] = k_soup[i]; }
@@ -3363,8 +3364,8 @@ static void rsw_render_shop_overlay(uint16_t *fb, const EngineContext *ctx) {
         for (i = 0U; i < 4U; i++) { items[i] = k_wizard[i]; }
         count = 4U;
     } else {
-        for (i = 0U; i < 3U; i++) { items[i] = k_wagon[i]; }
-        count = 3U;
+        for (i = 0U; i < 4U; i++) { items[i] = k_wagon[i]; }
+        count = 4U;
     }
 
     box_h = 34 + (int32_t)count * 15;
@@ -4475,6 +4476,107 @@ static void rsw_render_frame(
     }
     if (ctx->app_mode == APP_MODE_BARREL) {
         rsw_render_barrel_overlay(st->fb, ctx);
+    }
+    if (ctx->app_mode == APP_MODE_TRADE) {
+        static const ViewportRect full = { 0, 0, RENDER_SW_WIDTH, RENDER_SW_HEIGHT };
+        static const char *const k_goods[5] = { "TIMBER", "AMBER ORE", "SPICED TEA", "SILK BOLT", "SEA SALT" };
+        static const uint16_t k_base[5] = { 18U, 28U, 22U, 42U, 14U };
+        uint8_t gi;
+        rsw_rect_blend_clip(st->fb, &full, 0, 0, RENDER_SW_WIDTH, RENDER_SW_HEIGHT, RSW_COL_OUTLINE_IND, 140U);
+        render_sw_rect_fill_clip(st->fb, &full, 36, 36, 248, 162, RSW_COL_TEXT_BG);
+        render_sw_rect_border_clip(st->fb, &full, 36, 36, 248, 162, RSW_COL_STONE_LIGHT);
+        render_sw_rect_border_clip(st->fb, &full, 37, 37, 246, 160, RSW_COL_GOLD_MID);
+        render_sw_draw_text_5x7(st->fb, &full, 62, 46, "CARAVAN TRADE MARKET", RSW_COL_GOLD_HI, RSW_COL_OUTLINE_IND);
+        render_sw_draw_text_5x7(st->fb, &full, 50, 178, "A:BUY   RT:SELL   B:EXIT", RSW_COL_STONE_LIGHT, RSW_COL_TEXT_SHADOW);
+        for (gi = 0U; gi < 6U; gi++) {
+            bool sel = (ctx->trade_cursor == gi);
+            int32_t ty = 66 + (int32_t)gi * 17;
+            char row[40];
+            if (sel) {
+                render_sw_draw_text_5x7(st->fb, &full, 48, ty, ">", RSW_COL_GOLD_HI, RSW_COL_OUTLINE_IND);
+            }
+            if (gi == 5U) {
+                render_sw_draw_text_5x7(st->fb, &full, 60, ty, "LEAVE", sel ? RSW_COL_GOLD_HI : RSW_COL_WHITE, RSW_COL_TEXT_SHADOW);
+            } else {
+                uint32_t h = rsw_hash_u32((uint32_t)ctx->day_number * 53U + (uint32_t)gi * 19U + 7U);
+                int32_t sw = (int32_t)(h % 13U) - 5;
+                int32_t bp = (int32_t)k_base[gi] + sw;
+                uint16_t buy_p = (bp < 8) ? 8U : (uint16_t)bp;
+                uint8_t n = 0U, k = 0U;
+                while (k_goods[gi][k] != '\0' && n < 12U) { row[n++] = k_goods[gi][k++]; }
+                while (n < 13U) { row[n++] = ' '; }
+                row[n++] = 'B';
+                if (buy_p >= 10U) { row[n++] = (char)('0' + ((buy_p / 10U) % 10U)); }
+                row[n++] = (char)('0' + (buy_p % 10U));
+                row[n++] = 'G'; row[n++] = ' '; row[n++] = 'x';
+                if (ctx->trade_stock[gi] >= 10U) { row[n++] = (char)('0' + ((ctx->trade_stock[gi] / 10U) % 10U)); }
+                row[n++] = (char)('0' + (ctx->trade_stock[gi] % 10U));
+                row[n] = '\0';
+                render_sw_draw_text_5x7(st->fb, &full, 60, ty, row, sel ? RSW_COL_GOLD_HI : RSW_COL_WHITE, RSW_COL_TEXT_SHADOW);
+            }
+        }
+    }
+    if (ctx->app_mode == APP_MODE_MINIGAME) {
+        static const ViewportRect full = { 0, 0, RENDER_SW_WIDTH, RENDER_SW_HEIGHT };
+        rsw_rect_blend_clip(st->fb, &full, 0, 0, RENDER_SW_WIDTH, RENDER_SW_HEIGHT, RSW_COL_OUTLINE_IND, 130U);
+        render_sw_rect_fill_clip(st->fb, &full, 54, 62, 212, 114, RSW_COL_TEXT_BG);
+        render_sw_rect_border_clip(st->fb, &full, 54, 62, 212, 114, RSW_COL_GOLD_MID);
+        if (ctx->mini_kind == 1U) {
+            int32_t bar_x = 76;
+            int32_t bar_w = 168;
+            int32_t cur_x = bar_x + (((int32_t)ctx->mini_phase * bar_w) >> 8);
+            int32_t tgt_x = bar_x + (((int32_t)ctx->mini_target * bar_w) >> 8);
+            char sc[24];
+            sc[0] = 'H'; sc[1] = 'I'; sc[2] = 'T'; sc[3] = 'S'; sc[4] = ':'; sc[5] = ' ';
+            sc[6] = (char)('0' + (ctx->mini_score % 10U));
+            sc[7] = '/'; sc[8] = '3'; sc[9] = '\0';
+            render_sw_draw_text_5x7(st->fb, &full, 96, 74, "ANVIL RHYTHM", RSW_COL_GOLD_HI, RSW_COL_OUTLINE_IND);
+            render_sw_rect_fill_clip(st->fb, &full, bar_x, 108, bar_w, 16, RSW_RGB(34, 30, 42));
+            render_sw_rect_fill_clip(st->fb, &full, tgt_x - 14, 108, 28, 16, RSW_RGB(218, 164, 52));
+            render_sw_rect_fill_clip(st->fb, &full, cur_x - 2, 104, 5, 24, RSW_COL_WHITE);
+            render_sw_draw_text_5x7(st->fb, &full, 128, 138, sc, RSW_COL_WHITE, RSW_COL_TEXT_SHADOW);
+            render_sw_draw_text_5x7(st->fb, &full, 78, 156, "PRESS A ON GOLD!", RSW_COL_STONE_LIGHT, RSW_COL_TEXT_SHADOW);
+        } else {
+            static const char *const k_w[3] = { "WAGER 10 GEMS", "WAGER 25 GEMS", "WAGER 50 GEMS" };
+            uint8_t wi;
+            render_sw_draw_text_5x7(st->fb, &full, 98, 74, "TAVERN DICE", RSW_COL_GOLD_HI, RSW_COL_OUTLINE_IND);
+            for (wi = 0U; wi < 3U; wi++) {
+                bool sel = (ctx->mini_cursor == wi);
+                int32_t wy = 98 + (int32_t)wi * 18;
+                if (sel) {
+                    render_sw_draw_text_5x7(st->fb, &full, 82, wy, ">", RSW_COL_GOLD_HI, RSW_COL_OUTLINE_IND);
+                }
+                render_sw_draw_text_5x7(st->fb, &full, 94, wy, k_w[wi], sel ? RSW_COL_GOLD_HI : RSW_COL_WHITE, RSW_COL_TEXT_SHADOW);
+            }
+            render_sw_draw_text_5x7(st->fb, &full, 82, 158, "A:ROLL   B:EXIT", RSW_COL_STONE_LIGHT, RSW_COL_TEXT_SHADOW);
+        }
+    }
+    if (ctx->app_mode == APP_MODE_CUTSCENE) {
+        static const ViewportRect full = { 0, 0, RENDER_SW_WIDTH, RENDER_SW_HEIGHT };
+        render_sw_rect_fill_clip(st->fb, &full, 0, 0, RENDER_SW_WIDTH, 28, RSW_COL_OUTLINE_IND);
+        render_sw_rect_fill_clip(st->fb, &full, 0, RENDER_SW_HEIGHT - 28, RENDER_SW_WIDTH, 28, RSW_COL_OUTLINE_IND);
+        render_sw_draw_text_5x7(st->fb, &full, 108, 10, "DAWN ARRIVAL", RSW_COL_GOLD_HI, RSW_COL_OUTLINE_IND);
+        render_sw_draw_text_5x7(st->fb, &full, 92, RENDER_SW_HEIGHT - 18, "A / START: SKIP", RSW_COL_STONE_LIGHT, RSW_COL_OUTLINE_IND);
+    }
+    if (ctx->app_mode == APP_MODE_LOADING) {
+        static const ViewportRect full = { 0, 0, RENDER_SW_WIDTH, RENDER_SW_HEIGHT };
+        int32_t pct = (ctx->loading_ticks < 24U) ? (int32_t)(24U - ctx->loading_ticks) : 0;
+        render_sw_rect_fill_clip(st->fb, &full, 0, 0, RENDER_SW_WIDTH, RENDER_SW_HEIGHT, RSW_RGB(18, 15, 26));
+        render_sw_draw_text_5x7_scaled(st->fb, &full, 92, 86, "ZAID ASIM", RSW_COL_GOLD_HI, RSW_RGB(92, 54, 18), 3);
+        render_sw_rect_border_clip(st->fb, &full, 90, 140, 140, 10, RSW_COL_GOLD_MID);
+        render_sw_rect_fill_clip(st->fb, &full, 92, 142, (pct * 136) / 24, 6, RSW_COL_GOLD_HI);
+    }
+    /* Subtle animated atmospheric motes during gameplay (zero tree shadows!) */
+    if (ctx->app_mode == APP_MODE_PLAY) {
+        static const ViewportRect full = { 0, 0, RENDER_SW_WIDTH, RENDER_SW_HEIGHT };
+        uint32_t mi;
+        for (mi = 0U; mi < 10U; mi++) {
+            uint32_t h = rsw_hash_u32(mi * 211U + 19U);
+            int32_t mx = (int32_t)(((h & 0x1FFU) + (st->frame_count >> 1) + mi * 31U) % (uint32_t)RENDER_SW_WIDTH);
+            int32_t my = (int32_t)((((h >> 9) & 0xFFU) + (st->frame_count >> 2) + mi * 17U) % (uint32_t)RENDER_SW_HEIGHT);
+            uint16_t mcol = (ctx->players[0].room_id == ROOM_ID_DUNGEON_F1) ? RSW_RGB(255, 168, 72) : RSW_RGB(255, 246, 198);
+            rsw_rect_blend_clip(st->fb, &full, mx, my, 2, 2, mcol, 85U);
+        }
     }
 }
 

@@ -119,7 +119,7 @@ static const BridgeSpan s_village_bridges[1U] = {
     { 30U, 31U, 33U, 34U, 0U, 1U, 16U },
 };
 
-static const MapPortal s_village_portals[7U] = {
+static const MapPortal s_village_portals[8U] = {
     { 31U, 8U, 2U, 11U, 16U, 0U, 0U, 1U },
     { 32U, 8U, 2U, 12U, 16U, 0U, 0U, 1U },
     { 19U, 7U, 1U, 23U, 44U, 0U, 0U, 1U },
@@ -127,6 +127,7 @@ static const MapPortal s_village_portals[7U] = {
     { 50U, 21U, 3U, 11U, 16U, 0U, 0U, 1U },
     { 23U, 19U, 4U, 7U, 10U, 0U, 0U, 0U },
     { 49U, 40U, 5U, 9U, 12U, 0U, 0U, 0U },
+    { 39U, 19U, 6U, 9U, 12U, 0U, 0U, 0U },
 };
 
 /* --- dungeon_f1 (48x48, 15 chests) --- */
@@ -290,6 +291,29 @@ static const MapPortal s_community_portals[2U] = {
     { 10U, 13U, 0U, 49U, 41U, 0U, 2U, 0U },
 };
 
+/* --- restaurant (20x14, 0 chests) --- */
+static const TileCell s_restaurant_cells[20U * 14U] = {
+    {9U,0x04U,0U}, {9U,0x04U,3U}, {9U,0x04U,2U}, {9U,0x04U,1U}, {9U,0x04U,0U}, {9U,0x04U,3U}, {9U,0x04U,2U}, {9U,0x04U,1U}, {9U,0x04U,0U}, {9U,0x04U,3U}, {9U,0x04U,2U}, {9U,0x04U,1U}, {9U,0x04U,0U}, {9U,0x04U,3U}, {9U,0x04U,2U}, {9U,0x04U,1U}, {9U,0x04U,0U}, {9U,0x04U,3U}, {9U,0x04U,2U}, {9U,0x04U,1U},
+    {9U,0x04U,1U}, {17U,0x04U,0U}, {39U,0x00U,3U}, {39U,0x00U,2U}, {18U,0x04U,1U}, {39U,0x00U,0U}, {39U,0x00U,3U}, {19U,0x04U,2U}, {19U,0x04U,1U}, {19U,0x04U,0U}, {33U,0x04U,3U}, {19U,0x04U,2U}, {19U,0x04U,1U}, {19U,0x04U,0U}, {39U,0x00U,3U}, {39U,0x00U,2U}, {18U,0x04U,1U}, {39U,0x00U,0U}, {17U,0x04U,3U}, {9U,0x04U,2U},
+    {9U,0x04U,2U}, {39U,0x00U,1U}, {39U,0x00U,0U}, {39U,0x00U,3U}, {39U,0x00U,2U}, {39U,0x00U,1U}, {39U,0x00U,0U}, {39U,0x00U,3U}, {39U,0x00U,2U}, {39U,0x00U,1U}, {39U,0x00U,0U}, {39U,0x00U,3U}, {39U,0x00U,2U}, {39U,0x00U,1U}, {39U,0x00U,0U}, {39U,0x00U,3U}, {39U,0x00U,2U}, {39U,0x00U,1U}, {39U,0x00U,0U}, {9U,0x04U,3U},
+    {9U,0x04U,3U}, {39U,0x00U,2U}, {35U,0x04U,1U}, {39U,0x00U,0U}, {39U,0x00U,3U}, {39U,0x00U,2U}, {39U,0x00U,1U}, {39U,0x00U,0U}, {4U,0x00U,3U}, {4U,0x00U,2U}, {4U,0x00U,1U}, {4U,0x00U,0U}, {39U,0x00U,3U}, {39U,0x00U,2U}, {39U,0x00U,1U}, {39U,0x00U,0U}, {39U,0x00U,3U}, {39U,0x00U,2U}, {35U,0x04U,1U}, {9U,0x04U,0U},
+    {9U,0x04U,0U}, {39U,0x00U,3U}, {21U,0x04U,2U}, {39U,0x00U,1U}, {39U,0x00U,0U}, {39U,0x00U,3U}, {39U,0x00U,2U}, {39U,0x00U,1U}, {4U,0x00U,0U}, {4U,0x00U,3U}, {4U,0x00U,2U}, {4U,0x00U,1U}, {39U,0x00U,0U}, {39U,0x00U,3U}, {39U,0x00U,2U}, {39U,0x00U,1U}, {39U,0x00U,0U}, {21U,0x04U,3U}, {39U,0x00U,2U}, {9U,0x04U,1U},
+    {9U,0x04U,1U}, {39U,0x00U,0U}, {39U,0x00U,3U}, {39U,0x00U,2U}, {4U,0x00U,1U}, {4U,0x00U,0U}, {4U,0x00U,3U}, {4U,0x00U,2U}, {39U,0x00U,1U}, {39U,0x00U,0U}, {39U,0x00U,3U}, {39U,0x00U,2U}, {4U,0x00U,1U}, {4U,0x00U,0U}, {4U,0x00U,3U}, {4U,0x00U,2U}, {39U,0x00U,1U}, {39U,0x00U,0U}, {39U,0x00U,3U}, {9U,0x04U,2U},
+    {9U,0x04U,2U}, {39U,0x00U,1U}, {39U,0x00U,0U}, {39U,0x00U,3U}, {4U,0x00U,2U}, {4U,0x00U,1U}, {4U,0x00U,0U}, {4U,0x00U,3U}, {39U,0x00U,2U}, {39U,0x00U,1U}, {39U,0x00U,0U}, {39U,0x00U,3U}, {4U,0x00U,2U}, {4U,0x00U,1U}, {4U,0x00U,0U}, {4U,0x00U,3U}, {39U,0x00U,2U}, {39U,0x00U,1U}, {39U,0x00U,0U}, {9U,0x04U,3U},
+    {9U,0x04U,3U}, {39U,0x00U,2U}, {39U,0x00U,1U}, {39U,0x00U,0U}, {39U,0x00U,3U}, {39U,0x00U,2U}, {39U,0x00U,1U}, {39U,0x00U,0U}, {39U,0x00U,3U}, {4U,0x00U,2U}, {4U,0x00U,1U}, {39U,0x00U,0U}, {39U,0x00U,3U}, {39U,0x00U,2U}, {39U,0x00U,1U}, {39U,0x00U,0U}, {39U,0x00U,3U}, {39U,0x00U,2U}, {39U,0x00U,1U}, {9U,0x04U,0U},
+    {9U,0x04U,0U}, {39U,0x00U,3U}, {34U,0x00U,2U}, {39U,0x00U,1U}, {39U,0x00U,0U}, {39U,0x00U,3U}, {39U,0x00U,2U}, {39U,0x00U,1U}, {4U,0x00U,0U}, {4U,0x00U,3U}, {4U,0x00U,2U}, {4U,0x00U,1U}, {39U,0x00U,0U}, {39U,0x00U,3U}, {39U,0x00U,2U}, {39U,0x00U,1U}, {39U,0x00U,0U}, {34U,0x00U,3U}, {39U,0x00U,2U}, {9U,0x04U,1U},
+    {9U,0x04U,1U}, {39U,0x00U,0U}, {39U,0x00U,3U}, {39U,0x00U,2U}, {21U,0x04U,1U}, {39U,0x00U,0U}, {39U,0x00U,3U}, {39U,0x00U,2U}, {4U,0x00U,1U}, {4U,0x00U,0U}, {4U,0x00U,3U}, {4U,0x00U,2U}, {39U,0x00U,1U}, {39U,0x00U,0U}, {39U,0x00U,3U}, {21U,0x04U,2U}, {39U,0x00U,1U}, {39U,0x00U,0U}, {39U,0x00U,3U}, {9U,0x04U,2U},
+    {9U,0x04U,2U}, {39U,0x00U,1U}, {39U,0x00U,0U}, {39U,0x00U,3U}, {39U,0x00U,2U}, {39U,0x00U,1U}, {39U,0x00U,0U}, {39U,0x00U,3U}, {39U,0x00U,2U}, {4U,0x00U,1U}, {4U,0x00U,0U}, {39U,0x00U,3U}, {39U,0x00U,2U}, {39U,0x00U,1U}, {39U,0x00U,0U}, {39U,0x00U,3U}, {39U,0x00U,2U}, {39U,0x00U,1U}, {39U,0x00U,0U}, {9U,0x04U,3U},
+    {9U,0x04U,3U}, {39U,0x00U,2U}, {39U,0x00U,1U}, {39U,0x00U,0U}, {39U,0x00U,3U}, {39U,0x00U,2U}, {39U,0x00U,1U}, {39U,0x00U,0U}, {39U,0x00U,3U}, {4U,0x00U,2U}, {4U,0x00U,1U}, {39U,0x00U,0U}, {39U,0x00U,3U}, {39U,0x00U,2U}, {39U,0x00U,1U}, {39U,0x00U,0U}, {39U,0x00U,3U}, {39U,0x00U,2U}, {39U,0x00U,1U}, {9U,0x04U,0U},
+    {9U,0x04U,0U}, {17U,0x04U,3U}, {39U,0x00U,2U}, {39U,0x00U,1U}, {39U,0x00U,0U}, {39U,0x00U,3U}, {39U,0x00U,2U}, {39U,0x00U,1U}, {39U,0x00U,0U}, {4U,0x00U,3U}, {4U,0x00U,2U}, {39U,0x00U,1U}, {39U,0x00U,0U}, {39U,0x00U,3U}, {39U,0x00U,2U}, {39U,0x00U,1U}, {39U,0x00U,0U}, {39U,0x00U,3U}, {17U,0x04U,2U}, {9U,0x04U,1U},
+    {9U,0x04U,1U}, {9U,0x04U,0U}, {9U,0x04U,3U}, {9U,0x04U,2U}, {9U,0x04U,1U}, {9U,0x04U,0U}, {9U,0x04U,3U}, {9U,0x04U,2U}, {9U,0x04U,1U}, {13U,0x00U,0U}, {13U,0x00U,3U}, {9U,0x04U,2U}, {9U,0x04U,1U}, {9U,0x04U,0U}, {9U,0x04U,3U}, {9U,0x04U,2U}, {9U,0x04U,1U}, {9U,0x04U,0U}, {9U,0x04U,3U}, {9U,0x04U,2U},
+};
+
+static const MapPortal s_restaurant_portals[2U] = {
+    { 9U, 13U, 0U, 39U, 20U, 0U, 2U, 0U },
+    { 10U, 13U, 0U, 39U, 20U, 0U, 2U, 0U },
+};
+
 const DungeonSpawnDef g_dungeon_f1_spawns[21U] = {
     { 2U, 0U, 23U, 11U, 0U, 1U, { 0U, 0U } }, /* STALKER_HUNTER */
     { 2U, 1U, 44U, 21U, 0U, 2U, { 0U, 0U } }, /* STALKER_TRAPPER */
@@ -316,12 +340,13 @@ const DungeonSpawnDef g_dungeon_f1_spawns[21U] = {
 const uint8_t g_dungeon_f1_spawn_count = 21U;
 
 const RomMapTemplate g_rom_maps[MAX_ACTIVE_ROOMS] = {
-    { 0U, 64U, 64U, 0U, 0U, 0U, 31U, 22U, 0U, 1U, 7U, 0U, s_village_cells, s_village_bridges, s_village_portals },
+    { 0U, 64U, 64U, 0U, 0U, 0U, 31U, 22U, 0U, 1U, 8U, 0U, s_village_cells, s_village_bridges, s_village_portals },
     { 1U, 48U, 48U, 1U, 2U, 2U, 23U, 44U, 0U, 0U, 2U, 15U, s_dungeon_f1_cells, NULL, s_dungeon_f1_portals },
     { 2U, 24U, 20U, 0U, 1U, 2U, 11U, 16U, 0U, 0U, 4U, 0U, s_temple_cells, NULL, s_temple_portals },
     { 3U, 24U, 20U, 0U, 3U, 2U, 11U, 16U, 0U, 0U, 2U, 0U, s_gym_cells, NULL, s_gym_portals },
     { 4U, 16U, 12U, 0U, 0U, 1U, 7U, 9U, 0U, 0U, 2U, 4U, s_home_cells, NULL, s_home_portals },
     { 5U, 20U, 14U, 0U, 0U, 1U, 9U, 11U, 0U, 0U, 2U, 0U, s_community_cells, NULL, s_community_portals },
+    { 6U, 20U, 14U, 0U, 0U, 1U, 9U, 11U, 0U, 0U, 2U, 0U, s_restaurant_cells, NULL, s_restaurant_portals },
 };
 
 const RomMapTemplate *world_get_map_template(uint8_t template_id) {
