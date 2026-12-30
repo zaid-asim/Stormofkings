@@ -590,7 +590,7 @@ static int test_dialogue_cycling(void) {
     for (t_idx = 0U; t_idx < 3U; t_idx++) {
         uint8_t nid = targets[t_idx];
         uint8_t count = npc_get_dialogue_count(nid);
-        char seen[4][128];
+        char seen[16][128];
         uint8_t distinct = 0U;
         uint8_t k;
         TEST_ASSERT(count >= 3U, "Every villager must have >= 3 dialogue lines");
@@ -625,7 +625,7 @@ static int test_dialogue_cycling(void) {
         ctx->npcs[nid].combo_step_and_queued = 0U;
         ctx->npcs[nid].actor_flags = 1U;
 
-        for (k = 0U; k < count && k < 4U; k++) {
+        for (k = 0U; k < count && k < 16U; k++) {
             size_t len;
             size_t c;
             uint8_t prev;
