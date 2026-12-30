@@ -22,6 +22,8 @@
 
 /* Hue-shifted Master Accent Colors (Zero pure black #000000 outlines!) */
 #define RSW_COL_VOID          0x0000U
+#define RSW_COL_DUNG_UNEXP    RSW_RGB(8, 7, 14)     /* Dark indigo-charcoal unexplored fog */
+#define RSW_COL_TORCH_WARM    RSW_RGB(252, 214, 152)/* Warm golden dungeon lantern wash */
 #define RSW_COL_OUTLINE_IND   RSW_RGB(26, 20, 35)   /* #1A1423 Deep indigo */
 #define RSW_COL_OUTLINE_UMB   RSW_RGB(36, 22, 18)   /* #241612 Warm umber */
 #define RSW_COL_STONE_DARK    RSW_RGB(40, 36, 52)
@@ -339,6 +341,33 @@ static uint32_t rsw_hash_u32(uint32_t x) {
     return x;
 }
 
+#ifndef RELIC_RSW_STANDALONE
+static uint16_t rsw_boost_vivid_565(uint16_t c, uint8_t sat_gain, uint8_t lum_lift) {
+    int32_t r = (int32_t)((c >> 11) & 0x1FU);
+    int32_t g = (int32_t)((c >> 5) & 0x3FU);
+    int32_t b = (int32_t)(c & 0x1FU);
+    /* Expand to 0..255 integer scale */
+    int32_t r8 = (r << 3) | (r >> 2);
+    int32_t g8 = (g << 2) | (g >> 4);
+    int32_t b8 = (b << 3) | (b >> 2);
+    int32_t avg = (r8 + g8 + b8) / 3;
+    int32_t rr = avg + (((r8 - avg) * (256 + (int32_t)sat_gain)) >> 8);
+    int32_t gg = avg + (((g8 - avg) * (256 + (int32_t)sat_gain)) >> 8);
+    int32_t bb = avg + (((b8 - avg) * (256 + (int32_t)sat_gain)) >> 8);
+
+    rr = (rr * (256 + (int32_t)lum_lift)) >> 8;
+    gg = (gg * (256 + (int32_t)lum_lift)) >> 8;
+    bb = (bb * (256 + (int32_t)lum_lift)) >> 8;
+    if (rr < 0) { rr = 0; }
+    if (gg < 0) { gg = 0; }
+    if (bb < 0) { bb = 0; }
+    if (rr > 255) { rr = 255; }
+    if (gg > 255) { gg = 255; }
+    if (bb > 255) { bb = 255; }
+    return RSW_RGB((uint32_t)rr, (uint32_t)gg, (uint32_t)bb);
+}
+#endif
+
 static void rsw_compute_tod_tint(uint16_t world_minute, uint16_t *out_tint, uint8_t *out_strength) {
     /* 360..509 Dawn, 510..1079 Day, 1080..1319 Dusk, 1320..1439 Night */
     if (world_minute < 510U) {
@@ -346,11 +375,12 @@ static void rsw_compute_tod_tint(uint16_t world_minute, uint16_t *out_tint, uint
         uint32_t span = (uint32_t)(world_minute < DAY_START_MINUTE ? 0U : (world_minute - DAY_START_MINUTE));
         uint32_t t = (span * 255U) / 150U;
         if (t > 255U) { t = 255U; }
-        *out_tint = render_sw_blend_565(RSW_RGB(212, 134, 118), RSW_RGB(248, 224, 196), (uint8_t)t);
-        *out_strength = (uint8_t)((48U * (255U - t)) >> 8);
+        *out_tint = render_sw_blend_565(RSW_RGB(224, 148, 118), RSW_RGB(252, 234, 186), (uint8_t)t);
+        *out_strength = (uint8_t)(16U + ((32U * (255U - t)) >> 8));
     } else if (world_minute < DUSK_START_MINUTE) {
-        *out_tint = RSW_RGB(252, 248, 240);
-        *out_strength = 0U;
+        /* Classic GBA Minish Cap warm sunlit day */
+        *out_tint = RSW_RGB(252, 236, 188);
+        *out_strength = 16U;
     } else if (world_minute < NIGHT_START_MINUTE) {
         /* Golden Dusk -> Purple Twilight */
         uint32_t span = (uint32_t)(world_minute - DUSK_START_MINUTE);
@@ -742,8 +772,10 @@ static void rsw_tint_palette_16(
 ) {
     uint8_t i;
     dst_pal[0] = 0x0000U;
-    for (i = 1U; i < 16U; i++) {
-        dst_pal[i] = rsw_tint_pixel(src_pal[i], tint_565, tint_str, lum);
+    dst_pal[1] = rsw_tint_pixel(src_pal[1], tint_565, tint_str, lum);
+    for (i = 2U; i < 16U; i++) {
+        uint16_t vivid = rsw_boost_vivid_565(src_pal[i], 36U, 26U);
+        dst_pal[i] = rsw_tint_pixel(vivid, tint_565, tint_str, lum);
     }
 }
 
@@ -999,6 +1031,7 @@ static bool rsw_draw_tile_16x16_rpak(
     int32_t sx,
     int32_t sy,
     uint16_t tid,
+    uint16_t base_tid,
     int32_t tx,
     int32_t ty,
     uint8_t dmg,
@@ -1027,25 +1060,34 @@ static bool rsw_draw_tile_16x16_rpak(
         return true;
     }
 
-    /* Overlay/prop tiles sit cleanly on base terrain */
+    /* Overlay/prop tiles sit cleanly on neighbor-inferred base terrain */
     if (tid == TILE_PILLAR) {
-        (void)rsw_draw_tile_16x16_rpak(st, assets, rect, sx, sy, TILE_COBBLESTONE,
+        uint16_t bt = (base_tid != TILE_VOID) ? base_tid : (uint16_t)TILE_COBBLESTONE;
+        (void)rsw_draw_tile_16x16_rpak(st, assets, rect, sx, sy, bt, TILE_VOID,
                                        tx, ty, 0U, av, tint_565, tint_str, lum, is_dimmed_fog);
         return true;
     }
     if (tid == TILE_TREE || tid == TILE_SIGNPOST) {
-        (void)rsw_draw_tile_16x16_rpak(st, assets, rect, sx, sy, TILE_GRASS,
+        uint16_t bt = (base_tid != TILE_VOID) ? base_tid : (uint16_t)TILE_GRASS;
+        (void)rsw_draw_tile_16x16_rpak(st, assets, rect, sx, sy, bt, TILE_VOID,
                                        tx, ty, 0U, av, tint_565, tint_str, lum, is_dimmed_fog);
         return true;
     }
     if (tid == TILE_TORCH || tid == TILE_CHEST_CLOSED || tid == TILE_CHEST_OPEN) {
-        (void)rsw_draw_tile_16x16_rpak(st, assets, rect, sx, sy, TILE_DUNG_FLOOR,
+        uint16_t bt = (base_tid != TILE_VOID) ? base_tid : (uint16_t)TILE_DUNG_FLOOR;
+        (void)rsw_draw_tile_16x16_rpak(st, assets, rect, sx, sy, bt, TILE_VOID,
+                                       tx, ty, 0U, av, tint_565, tint_str, lum, is_dimmed_fog);
+    } else if (tid == TILE_FORGE) {
+        uint16_t bt = (base_tid != TILE_VOID) ? base_tid : (uint16_t)TILE_COBBLESTONE;
+        (void)rsw_draw_tile_16x16_rpak(st, assets, rect, sx, sy, bt, TILE_VOID,
                                        tx, ty, 0U, av, tint_565, tint_str, lum, is_dimmed_fog);
     } else if (tid == TILE_SOUP_POT) {
-        (void)rsw_draw_tile_16x16_rpak(st, assets, rect, sx, sy, TILE_COBBLESTONE,
+        uint16_t bt = (base_tid != TILE_VOID) ? base_tid : (uint16_t)TILE_COBBLESTONE;
+        (void)rsw_draw_tile_16x16_rpak(st, assets, rect, sx, sy, bt, TILE_VOID,
                                        tx, ty, 0U, av, tint_565, tint_str, lum, is_dimmed_fog);
     } else if (tid == TILE_MIRROR) {
-        (void)rsw_draw_tile_16x16_rpak(st, assets, rect, sx, sy, TILE_HOUSE_WALL,
+        uint16_t bt = (base_tid != TILE_VOID) ? base_tid : (uint16_t)TILE_HOUSE_WALL;
+        (void)rsw_draw_tile_16x16_rpak(st, assets, rect, sx, sy, bt, TILE_VOID,
                                        tx, ty, 0U, av, tint_565, tint_str, lum, is_dimmed_fog);
     }
 
@@ -1100,9 +1142,17 @@ static bool rsw_draw_tile_16x16_rpak(
 
     /* Warm emissive tiles keep flames vivid even during night/dimmed light */
     if (!is_dimmed_fog && (tid == TILE_TORCH || tid == TILE_FORGE)) {
-        rsw_tint_palette_16(base_pal, pal, RSW_COL_VOID, 0U, (lum < 220U) ? 220U : lum);
+        rsw_tint_palette_16(base_pal, pal, RSW_COL_TORCH_WARM, 20U, (lum < 236U) ? 236U : lum);
     } else {
         rsw_tint_palette_16(base_pal, pal, tint_565, tint_str, lum);
+    }
+
+    /* Soften dark cobblestone mortar index (6) toward midtone stone (7) so
+     * villagers and players pop unmistakably even inside 160x120 4-way split-screen. */
+    if (tid == TILE_COBBLESTONE) {
+        pal[6] = render_sw_blend_565(pal[6], pal[7], 118U);
+        pal[7] = render_sw_blend_565(pal[7], RSW_RGB(224, 212, 186), 24U);
+        pal[8] = render_sw_blend_565(pal[8], RSW_RGB(240, 228, 202), 20U);
     }
 
     render_sw_blit_4bpp_clip(
@@ -2420,7 +2470,10 @@ static void rsw_draw_dialogue_box(
     int32_t bh = 48;
     int32_t tx = bx + 10;
     int32_t ty = by + 9;
+    int32_t max_y = by + bh - 10;
+    ViewportRect text_clip;
     uint8_t shown;
+    uint8_t max_scan;
     char line[48];
     uint8_t col = 0U;
     uint8_t i;
@@ -2430,7 +2483,7 @@ static void rsw_draw_dialogue_box(
     }
 
     /* NO PORTRAITS! Pure Pokemon GBA-style full-width bottom carved stone box */
-    rsw_rect_blend_clip(fb, &full_rect, bx, by, bw, bh, RSW_COL_TEXT_BG, 224U);
+    rsw_rect_blend_clip(fb, &full_rect, bx, by, bw, bh, RSW_COL_TEXT_BG, 232U);
     render_sw_rect_border_clip(fb, &full_rect, bx, by, bw, bh, RSW_COL_OUTLINE_IND);
     render_sw_rect_border_clip(fb, &full_rect, bx + 1, by + 1, bw - 2, bh - 2, RSW_COL_STONE_LIGHT);
     /* Thin gold corner filigree */
@@ -2439,27 +2492,87 @@ static void rsw_draw_dialogue_box(
     render_sw_rect_fill_clip(fb, &full_rect, bx + 2, by + bh - 4, 4, 2, RSW_COL_GOLD_MID);
     render_sw_rect_fill_clip(fb, &full_rect, bx + bw - 6, by + bh - 4, 4, 2, RSW_COL_GOLD_MID);
 
+    /* Strict interior clip so text (6 px/char, 46 chars = 276 px <= 284 px) never overflows border */
+    text_clip.clip_x0 = (int16_t)(bx + 6);
+    text_clip.clip_y0 = (int16_t)(by + 4);
+    text_clip.clip_x1 = (int16_t)(bx + bw - 6);
+    text_clip.clip_y1 = (int16_t)(by + bh - 4);
+
     shown = dlg->char_count;
     if (shown > 127U) { shown = 127U; }
-    for (i = 0U; i < shown && dlg->text[i] != '\0'; i++) {
+    max_scan = dlg->total_len;
+    if (max_scan > 127U) { max_scan = 127U; }
+    if (max_scan < shown) { max_scan = shown; }
+
+    i = 0U;
+    while (i < shown && dlg->text[i] != '\0' && ty <= max_y) {
         char ch = dlg->text[i];
-        if (ch == '\n' || col >= 46U) {
+
+        if (ch == '\n') {
             line[col] = '\0';
-            render_sw_draw_text_5x7(fb, &full_rect, tx, ty, line, RSW_COL_WHITE, RSW_COL_TEXT_SHADOW);
+            if (col > 0U) {
+                render_sw_draw_text_5x7(fb, &text_clip, tx, ty, line, RSW_COL_WHITE, RSW_COL_TEXT_SHADOW);
+            }
             ty += 11;
             col = 0U;
-            if (ch == '\n') {
-                continue;
+            i++;
+            continue;
+        }
+
+        /* Skip stray non-printable bytes cleanly */
+        if ((uint8_t)ch < 0x20U || (uint8_t)ch > 0x7EU) {
+            i++;
+            continue;
+        }
+
+        /* Word-wrap at start of word using full text lookahead so words never jump lines mid-type */
+        if (ch != ' ' && (i == 0U || dlg->text[i - 1U] == ' ' || dlg->text[i - 1U] == '\n')) {
+            uint8_t wlen = 0U;
+            while ((uint8_t)(i + wlen) < max_scan &&
+                   dlg->text[i + wlen] != '\0' &&
+                   dlg->text[i + wlen] != ' ' &&
+                   dlg->text[i + wlen] != '\n' &&
+                   wlen < 46U) {
+                wlen++;
+            }
+            if (col > 0U && (uint8_t)(col + wlen) > 46U) {
+                while (col > 0U && line[col - 1U] == ' ') {
+                    col--;
+                }
+                line[col] = '\0';
+                if (col > 0U) {
+                    render_sw_draw_text_5x7(fb, &text_clip, tx, ty, line, RSW_COL_WHITE, RSW_COL_TEXT_SHADOW);
+                }
+                ty += 11;
+                col = 0U;
+                if (ty > max_y) {
+                    break;
+                }
             }
         }
-        line[col++] = ch;
-        if (ty >= by + bh - 10) {
-            break;
+
+        /* Avoid leading space on wrapped lines */
+        if (col == 0U && ch == ' ') {
+            i++;
+            continue;
         }
+
+        if (col >= 46U) {
+            line[col] = '\0';
+            render_sw_draw_text_5x7(fb, &text_clip, tx, ty, line, RSW_COL_WHITE, RSW_COL_TEXT_SHADOW);
+            ty += 11;
+            col = 0U;
+            if (ty > max_y) {
+                break;
+            }
+        }
+
+        line[col++] = ch;
+        i++;
     }
-    if (col > 0U && ty < by + bh - 8) {
+    if (col > 0U && ty <= max_y) {
         line[col] = '\0';
-        render_sw_draw_text_5x7(fb, &full_rect, tx, ty, line, RSW_COL_WHITE, RSW_COL_TEXT_SHADOW);
+        render_sw_draw_text_5x7(fb, &text_clip, tx, ty, line, RSW_COL_WHITE, RSW_COL_TEXT_SHADOW);
     }
 
     /* Bobbing golden diamond cursor when page complete */
@@ -2619,20 +2732,50 @@ static void rsw_render_title_screen(RendererSwState *st, const EngineContext *ct
     rsw_draw_tall_prop(fb, &full, 298, 168, TILE_TREE, 0U, 0U, 140U);
 #endif
 
+#ifndef RELIC_RSW_STANDALONE
+    {
+        int32_t torch_xs[2] = { 52, 252 };
+        uint32_t ti;
+        uint8_t bass = (av != NULL) ? av->bass_energy : 0U;
+        for (ti = 0U; ti < 2U; ti++) {
+            uint16_t fw = 0U, fh = 0U, fflags = 0U;
+            uint8_t fax = 0U, fay = 0U, fpal = 0U;
+            uint8_t fi = (uint8_t)(((st->torch_phase >> 2) + ti + (uint32_t)(bass >> 6)) & 3U);
+            const uint8_t *tframe = (ctx->assets != NULL && ctx->assets->rpak_data != NULL)
+                ? assets_get_frame_by_index_4bpp(ctx->assets, (uint16_t)ASSET_TILE_TORCH, fi, &fw, &fh, &fax, &fay, &fpal, &fflags)
+                : NULL;
+            const uint16_t *tpal_base = (tframe != NULL) ? assets_get_palette_rgb565(ctx->assets, fpal) : NULL;
+            (void)fflags;
+            if (tframe != NULL && tpal_base != NULL && fw > 0U && fh > 0U) {
+                uint16_t tpal[16];
+                rsw_rect_blend_clip(fb, &full, torch_xs[ti] - 4, 124, 24, 24, RSW_COL_TORCH_WARM, 42U);
+                rsw_rect_blend_clip(fb, &full, torch_xs[ti], 128, 16, 16, RSW_COL_GOLD_MID, 38U);
+                rsw_tint_palette_16(tpal_base, tpal, RSW_COL_TORCH_WARM, 20U, 255U);
+                render_sw_blit_4bpp_clip(fb, &full, torch_xs[ti] - (int32_t)fax, 128 - (int32_t)fay,
+                                         tframe, fw, fh, tpal, false, false, 255U);
+            } else {
+                glow_c = k_torch_ramp[((st->torch_phase >> 2) + (bass >> 6)) & 3U];
+                render_sw_rect_fill_clip(fb, &full, torch_xs[ti] + 6, 134, 4, 8, RSW_RGB(92, 62, 42));
+                render_sw_rect_fill_clip(fb, &full, torch_xs[ti] + 6, 128, 4, 6, glow_c);
+            }
+        }
+    }
+#else
     glow_c = k_torch_ramp[((st->torch_phase >> 2) + ((av != NULL ? av->bass_energy : 0U) >> 6)) & 3U];
     render_sw_rect_fill_clip(fb, &full, 58, 134, 4, 8, RSW_RGB(92, 62, 42));
     render_sw_rect_fill_clip(fb, &full, 58, 128, 4, 6, glow_c);
     render_sw_rect_fill_clip(fb, &full, 258, 134, 4, 8, RSW_RGB(92, 62, 42));
     render_sw_rect_fill_clip(fb, &full, 258, 128, 4, 6, glow_c);
+#endif
 
     /* Animated water horizon band */
     for (tx = 0; tx < RENDER_SW_WIDTH; tx += 16) {
 #ifndef RELIC_RSW_STANDALONE
-        if (!rsw_draw_tile_16x16_rpak(st, ctx->assets, &full, tx, 152, TILE_WATER, tx >> 4, 9, 0U, av, 0U, 0U, 180U, false)) {
-            rsw_draw_tile_16x16(st, &full, tx, 152, TILE_WATER, tx >> 4, 9, 0U, av, 0U, 0U, 180U, false);
+        if (!rsw_draw_tile_16x16_rpak(st, ctx->assets, &full, tx, 152, TILE_WATER, TILE_VOID, tx >> 4, 9, 0U, av, 0U, 0U, 196U, false)) {
+            rsw_draw_tile_16x16(st, &full, tx, 152, TILE_WATER, tx >> 4, 9, 0U, av, 0U, 0U, 196U, false);
         }
 #else
-        rsw_draw_tile_16x16(st, &full, tx, 152, TILE_WATER, tx >> 4, 9, 0U, av, 0U, 0U, 180U, false);
+        rsw_draw_tile_16x16(st, &full, tx, 152, TILE_WATER, tx >> 4, 9, 0U, av, 0U, 0U, 196U, false);
 #endif
     }
 
@@ -2802,6 +2945,73 @@ static void rsw_render_pause_menu(uint16_t *fb, const EngineContext *ctx) {
  * Main 3-Pass Viewport Renderer
  * ========================================================================= */
 
+static uint16_t rsw_infer_base_tile(
+    const RoomInstance *room,
+    const RomMapTemplate *tpl,
+    int32_t tx,
+    int32_t ty,
+    uint16_t tid,
+    bool is_dungeon
+) {
+    uint8_t ndmg = 0U;
+    static const int32_t dx[4] = { 0, 1, 0, -1 };
+    static const int32_t dy[4] = { -1, 0, 1, 0 };
+    uint32_t cobble_n = 0U;
+    uint32_t grass_n = 0U;
+    uint32_t dung_n = 0U;
+    uint32_t wood_n = 0U;
+    uint32_t k;
+
+    if (tid == TILE_MIRROR) {
+        return TILE_HOUSE_WALL;
+    }
+
+    for (k = 0U; k < 4U; k++) {
+        uint16_t ntid = rsw_resolve_tile_id(room, tpl, tx + dx[k], ty + dy[k], &ndmg);
+        if (ntid == TILE_COBBLESTONE || ntid == TILE_STAIRS_N_UP || ntid == TILE_STAIRS_S_DOWN ||
+            ntid == TILE_DOOR_TEMPLE || ntid == TILE_DOOR_DUNGEON_EXIT ||
+            ntid == TILE_DOOR_HOUSE || ntid == TILE_DOOR_SMITH || ntid == TILE_DOOR_GYM) {
+            cobble_n++;
+        } else if (ntid == TILE_GRASS || ntid == TILE_GRASS_TALL || ntid == TILE_FLOWER || ntid == TILE_PATH) {
+            grass_n++;
+        } else if (ntid == TILE_DUNG_FLOOR || ntid == TILE_DUNG_RUBBLE ||
+                   ntid == TILE_DUNG_WALL || ntid == TILE_DUNG_EARTH ||
+                   ntid == TILE_DUNG_SANDSTONE || ntid == TILE_DUNG_BASALT ||
+                   ntid == TILE_DUNG_OBSIDIAN) {
+            dung_n++;
+        } else if (ntid == TILE_GYM_FLOOR) {
+            wood_n++;
+        }
+    }
+
+    if (wood_n > 0U && wood_n >= cobble_n && wood_n >= grass_n && wood_n >= dung_n) {
+        return TILE_GYM_FLOOR;
+    }
+    if (cobble_n > 0U && cobble_n >= grass_n && cobble_n >= dung_n) {
+        return TILE_COBBLESTONE;
+    }
+    if (dung_n > 0U && dung_n >= grass_n) {
+        return TILE_DUNG_FLOOR;
+    }
+    if (grass_n > 0U) {
+        return TILE_GRASS;
+    }
+
+    if (is_dungeon) {
+        return TILE_DUNG_FLOOR;
+    }
+    if (tid == TILE_PILLAR || tid == TILE_SOUP_POT || tid == TILE_FORGE) {
+        return TILE_COBBLESTONE;
+    }
+    return TILE_GRASS;
+}
+
+static bool rsw_is_prop_overlay_tile(uint16_t tid) {
+    return (tid == TILE_TORCH || tid == TILE_SIGNPOST || tid == TILE_PILLAR ||
+            tid == TILE_TREE || tid == TILE_FORGE || tid == TILE_SOUP_POT ||
+            tid == TILE_MIRROR || tid == TILE_CHEST_CLOSED || tid == TILE_CHEST_OPEN);
+}
+
 static void rsw_render_single_viewport(
     RendererSwState *st,
     const EngineContext *ctx,
@@ -2867,23 +3077,33 @@ static void rsw_render_single_viewport(
     }
     torch_r2 = torch_r * torch_r;
 
-    /* Deterministic micro-shake synced to impact_flash / shake_ticks */
-    if (vp->shake_ticks > 0U || (av != NULL && av->impact_flash > 180U)) {
-        uint32_t s = rsw_hash_u32(st->frame_count ^ ((uint32_t)vp->player_id * 17U));
-        int32_t mag = (vp->shake_mag > 0U && vp->shake_mag <= 3U) ? (int32_t)vp->shake_mag : 2;
-        shake_x = (int32_t)(s & 3U) - 1;
-        shake_y = (int32_t)((s >> 2) & 3U) - 1;
-        if (shake_x > mag) { shake_x = mag; }
-        if (shake_y > mag) { shake_y = mag; }
+    /* Deterministic micro-shake ONLY on explicit combat/dig shake_ticks (never audio pulses!) */
+    if (vp->shake_ticks > 0U) {
+        int32_t mag = (vp->shake_mag >= 2U) ? 2 : 1;
+        uint32_t ph = (st->frame_count + (uint32_t)vp->player_id) & 3U;
+        if (ph == 0U) {
+            shake_x = mag;
+            shake_y = 0;
+        } else if (ph == 1U) {
+            shake_x = -mag;
+            shake_y = (mag > 1) ? 1 : 0;
+        } else if (ph == 2U) {
+            shake_x = 0;
+            shake_y = -mag;
+        } else {
+            shake_x = (mag > 1) ? -1 : 0;
+            shake_y = 0;
+        }
     }
 
     /* Logical world units (256/tile) -> Tier 1 pixels (16/tile) => >> 4 */
     cam_px_x = (vp->cam_wx >> 4) + shake_x;
     cam_px_y = (vp->cam_wy >> 4) + shake_y;
 
-    /* Clear viewport background */
+    /* Clear viewport background (deep indigo-charcoal in dungeons instead of harsh flat black) */
     render_sw_rect_fill_clip(st->fb, r, r->clip_x0, r->clip_y0,
-                             r->clip_x1 - r->clip_x0, r->clip_y1 - r->clip_y0, RSW_COL_VOID);
+                             r->clip_x1 - r->clip_x0, r->clip_y1 - r->clip_y0,
+                             is_dungeon ? RSW_COL_DUNG_UNEXP : RSW_COL_VOID);
 
     t0x = (cam_px_x - (vp_cx - (int32_t)r->clip_x0)) / RENDER_SW_TILE_PX - 1;
     t0y = (cam_px_y - (vp_cy - (int32_t)r->clip_y0)) / RENDER_SW_TILE_PX - 1;
@@ -2899,6 +3119,9 @@ static void rsw_render_single_viewport(
             int32_t sy = vp_cy + (ty * RENDER_SW_TILE_PX - cam_px_y);
             uint8_t dmg = 0U;
             uint16_t tid = rsw_resolve_tile_id(room, tpl, tx, ty, &dmg);
+            uint16_t base_tid = TILE_VOID;
+            uint16_t tile_tint = tod_tint;
+            uint8_t tile_tstr = tod_str;
             uint8_t lum = 255U;
             bool dimmed_fog = false;
 
@@ -2912,21 +3135,33 @@ static void rsw_render_single_viewport(
 
                 if (d2 > torch_r2) {
                     if (!explored) {
-                        continue; /* Unexplored = pitch black! */
+                        continue; /* Unexplored = dark indigo-charcoal (cleared above) */
                     }
                     dimmed_fog = true;
-                    lum = 92U; /* Dimmed static architecture only */
+                    lum = 124U; /* Crisp atmospheric explored memory */
+                    tile_tint = RSW_RGB(28, 30, 56);
+                    tile_tstr = 28U;
                 } else if (d2 > (torch_r - 2) * (torch_r - 2)) {
-                    lum = 180U;
+                    lum = 205U;
+                    tile_tint = RSW_COL_TORCH_WARM;
+                    tile_tstr = 14U;
+                } else {
+                    tile_tint = RSW_COL_TORCH_WARM;
+                    tile_tstr = 22U;
                 }
             }
 
+            if (rsw_is_prop_overlay_tile(tid)) {
+                base_tid = rsw_infer_base_tile(room, tpl, tx, ty, tid, is_dungeon);
+            }
+
 #ifndef RELIC_RSW_STANDALONE
-            if (!rsw_draw_tile_16x16_rpak(st, ctx->assets, r, sx, sy, tid, tx, ty, dmg, av, tod_tint, tod_str, lum, dimmed_fog)) {
-                rsw_draw_tile_16x16(st, r, sx, sy, tid, tx, ty, dmg, av, tod_tint, tod_str, lum, dimmed_fog);
+            if (!rsw_draw_tile_16x16_rpak(st, ctx->assets, r, sx, sy, tid, base_tid, tx, ty, dmg, av, tile_tint, tile_tstr, lum, dimmed_fog)) {
+                rsw_draw_tile_16x16(st, r, sx, sy, tid, tx, ty, dmg, av, tile_tint, tile_tstr, lum, dimmed_fog);
             }
 #else
-            rsw_draw_tile_16x16(st, r, sx, sy, tid, tx, ty, dmg, av, tod_tint, tod_str, lum, dimmed_fog);
+            (void)base_tid;
+            rsw_draw_tile_16x16(st, r, sx, sy, tid, tx, ty, dmg, av, tile_tint, tile_tstr, lum, dimmed_fog);
 #endif
 
             /* Mandatory 06_VISUAL_CRAFTSMANSHIP §3.2 Cast Drop-Shadow Strips:
@@ -3258,7 +3493,7 @@ static void rsw_render_single_viewport(
                     int32_t sx = vp_cx + (bx * RENDER_SW_TILE_PX - cam_px_x);
                     int32_t sy = vp_cy + (by * RENDER_SW_TILE_PX - cam_px_y) - ((int32_t)b->upper_z * 6);
 #ifndef RELIC_RSW_STANDALONE
-                    if (!rsw_draw_tile_16x16_rpak(st, ctx->assets, r, sx, sy, b->deck_tile_id, bx, by, 0U, av, tod_tint, tod_str, 255U, false)) {
+                    if (!rsw_draw_tile_16x16_rpak(st, ctx->assets, r, sx, sy, b->deck_tile_id, TILE_VOID, bx, by, 0U, av, tod_tint, tod_str, 255U, false)) {
                         rsw_draw_tile_16x16(st, r, sx, sy, b->deck_tile_id, bx, by, 0U, av, tod_tint, tod_str, 255U, false);
                     }
 #else

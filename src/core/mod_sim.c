@@ -895,9 +895,9 @@ static void sim_damage_player(EngineContext *ctx, uint8_t player_idx, uint8_t ra
     p->invuln_ticks    = POST_HIT_IFRAMES_TICKS;
     p->hit_flash_ticks = HIT_FLASH_TICKS;
     p->hitstop_ticks   = HITSTOP_TICKS_DEFAULT;
-    ctx->av_sync.impact_flash = 255U;
-    ctx->viewports[player_idx].shake_ticks = 8U;
-    ctx->viewports[player_idx].shake_mag   = is_stalker ? 4U : 2U;
+    ctx->av_sync.impact_flash = 96U;
+    ctx->viewports[player_idx].shake_ticks = 4U;
+    ctx->viewports[player_idx].shake_mag   = is_stalker ? 2U : 1U;
 
     /* 1-tile knockback onto valid walkable tile */
     {
@@ -1160,6 +1160,67 @@ static bool sim_try_interact_tile_or_npc(EngineContext *ctx, uint8_t player_idx)
     return false;
 }
 
+static bool sim_coord_in_sword_arc(
+    int16_t px,
+    int16_t py,
+    int16_t dx,
+    int16_t dy,
+    int16_t tx,
+    int16_t ty,
+    bool is_spin,
+    bool is_thrust
+) {
+    /* Player's own tile: always hit enemies lunging on top of the player */
+    if (tx == px && ty == py) {
+        return true;
+    }
+    if (is_spin) {
+        if (sim_abs_i16((int16_t)(tx - px)) <= 1 &&
+            sim_abs_i16((int16_t)(ty - py)) <= 1) {
+            return true;
+        }
+    }
+    /* True 1x3 front arc: center, front-left, front-right */
+    if ((tx == (int16_t)(px + dx) && ty == (int16_t)(py + dy)) ||
+        (tx == (int16_t)(px + dx - dy) && ty == (int16_t)(py + dy + dx)) ||
+        (tx == (int16_t)(px + dx + dy) && ty == (int16_t)(py + dy - dx))) {
+        return true;
+    }
+    if (is_thrust) {
+        if (tx == (int16_t)(px + dx * 2) && ty == (int16_t)(py + dy * 2)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool sim_enemy_in_front_arc(const EngineContext *ctx, const Actor *p) {
+    int16_t dx = k_dir_dx[p->facing_dir];
+    int16_t dy = k_dir_dy[p->facing_dir];
+    uint8_t i;
+    for (i = 0U; i < MAX_ENEMIES; i++) {
+        const Actor *e = &ctx->enemies[i];
+        bool is_bat;
+        if ((e->actor_flags & AFLAG_ACTIVE) == 0U || e->room_id != p->room_id) {
+            continue;
+        }
+        is_bat = (e->kind == ACTOR_MOB && sim_ai_subtype(e) == MOB_BAT);
+        if (e->elevation_z != p->elevation_z && !is_bat) {
+            continue;
+        }
+        if (sim_coord_in_sword_arc(p->tile_x, p->tile_y, dx, dy,
+                                   e->tile_x, e->tile_y, false, false)) {
+            return true;
+        }
+        if (e->step_progress > 0U &&
+            sim_coord_in_sword_arc(p->tile_x, p->tile_y, dx, dy,
+                                   e->prev_tile_x, e->prev_tile_y, false, false)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 static void sim_try_sword_hit_enemies(EngineContext *ctx, uint8_t player_idx, uint8_t combo_step) {
     Actor *p = &ctx->players[player_idx];
     const PlayerProfile *prof = &ctx->profiles[player_idx];
@@ -1172,31 +1233,24 @@ static void sim_try_sword_hit_enemies(EngineContext *ctx, uint8_t player_idx, ui
     int16_t dy = k_dir_dy[p->facing_dir];
     uint8_t i;
     bool hit_any = false;
+    bool hit_stalker = false;
 
     for (i = 0U; i < MAX_ENEMIES; i++) {
         Actor *e = &ctx->enemies[i];
-        bool in_arc = false;
-        if ((e->actor_flags & AFLAG_ACTIVE) == 0U || e->room_id != p->room_id ||
-            e->elevation_z != p->elevation_z || e->hit_flash_ticks > 0U) {
+        bool in_arc;
+        bool is_bat;
+        if ((e->actor_flags & AFLAG_ACTIVE) == 0U || e->room_id != p->room_id) {
             continue;
         }
-        if (is_spin) {
-            if (sim_abs_i16((int16_t)(e->tile_x - p->tile_x)) <= 1 &&
-                sim_abs_i16((int16_t)(e->tile_y - p->tile_y)) <= 1) {
-                in_arc = true;
-            }
+        is_bat = (e->kind == ACTOR_MOB && sim_ai_subtype(e) == MOB_BAT);
+        if (e->elevation_z != p->elevation_z && !is_bat) {
+            continue;
         }
-        if (!in_arc) {
-            if (e->tile_x == (int16_t)(p->tile_x + dx) &&
-                e->tile_y == (int16_t)(p->tile_y + dy)) {
-                in_arc = true;
-            }
-        }
-        if (!in_arc && is_thrust) {
-            if (e->tile_x == (int16_t)(p->tile_x + dx * 2) &&
-                e->tile_y == (int16_t)(p->tile_y + dy * 2)) {
-                in_arc = true;
-            }
+        in_arc = sim_coord_in_sword_arc(p->tile_x, p->tile_y, dx, dy,
+                                        e->tile_x, e->tile_y, is_spin, is_thrust);
+        if (!in_arc && e->step_progress > 0U) {
+            in_arc = sim_coord_in_sword_arc(p->tile_x, p->tile_y, dx, dy,
+                                            e->prev_tile_x, e->prev_tile_y, is_spin, is_thrust);
         }
         if (!in_arc) {
             continue;
@@ -1216,10 +1270,15 @@ static void sim_try_sword_hit_enemies(EngineContext *ctx, uint8_t player_idx, ui
         }
 
         hit_any = true;
+        if (e->kind == ACTOR_STALKER) {
+            hit_stalker = true;
+        }
         e->hit_flash_ticks = HIT_FLASH_TICKS;
         e->hitstop_ticks   = HITSTOP_TICKS_DEFAULT;
         p->hitstop_ticks   = HITSTOP_TICKS_DEFAULT;
-        ctx->av_sync.impact_flash = 255U;
+        ctx->av_sync.impact_flash = 88U;
+        ctx->viewports[player_idx].shake_ticks = 4U;
+        ctx->viewports[player_idx].shake_mag   = hit_stalker ? 2U : 1U;
 
         /* Knockback away from player if walkable and unoccupied */
         {
@@ -1362,13 +1421,43 @@ static void sim_execute_dig(EngineContext *ctx, uint8_t player_idx) {
 
     if (room->damaged[slot].hits_taken >= def->hardness_hits) {
         uint16_t gems = sim_scale_gem_by_floor(def->gem_drop_base, 1U);
+        bool is_hard_rock = (tid == TILE_DUNG_BASALT || tid == TILE_DUNG_OBSIDIAN);
+        bool is_dig_rock = (tid == TILE_DUNG_EARTH || tid == TILE_DUNG_SANDSTONE || is_hard_rock);
+        uint32_t dh = sim_hash_u32((ctx->day_number * 2654435761U) ^ ((uint32_t)idx * 2246822519U));
+        bool buried_cache = is_dig_rock &&
+            (is_hard_rock ? ((dh % 4U) == 0U) : ((dh % 7U) == 0U));
+
         room_set_dug(room, idx);
         room->damaged[slot].hits_taken = 0U;
         room->damaged[slot].tile_idx   = 0U;
         p->hitstop_ticks = HITSTOP_TICKS_DEFAULT;
-        ctx->av_sync.impact_flash = 180U;
+        ctx->av_sync.impact_flash = 80U;
+        ctx->viewports[player_idx].shake_ticks = 3U;
+        ctx->viewports[player_idx].shake_mag   = 1U;
         ctx->save_dirty = 1U;
-        if (gems > 0U) {
+
+        if (buried_cache) {
+            bool is_relic = (((dh >> 8) % 3U) == 0U);
+            if (is_relic) {
+                uint16_t relic_val = sim_scale_gem_by_floor(
+                    (uint16_t)(45U + ((dh >> 12) % 36U)), 1U);
+                sim_spawn_loot(ctx, p->room_id, p->elevation_z, 1U, tx, ty, relic_val);
+                sim_burst_particles(ctx, p->room_id, 6U, tx, ty, 10U);
+                sim_emit_audio(ctx, AUD_CMD_PLAY_SFX, SFX_GEM_PICKUP,
+                               sim_pan_for_player(ctx, player_idx), 230U, 0U);
+                sim_open_dialogue(ctx, "Uncovered a buried relic cache!");
+            } else {
+                uint16_t bonus_gems = (uint16_t)(gems + sim_scale_gem_by_floor(
+                    (uint16_t)(18U + ((dh >> 12) % 21U)), 1U));
+                sim_spawn_loot(ctx, p->room_id, p->elevation_z, 0U, tx, ty, bonus_gems);
+                sim_burst_particles(ctx, p->room_id, 6U, tx, ty, 8U);
+                sim_emit_audio(ctx, AUD_CMD_PLAY_SFX, SFX_GEM_PICKUP,
+                               sim_pan_for_player(ctx, player_idx), 215U, 0U);
+            }
+        } else {
+            if (gems == 0U) {
+                gems = 3U;
+            }
             sim_spawn_loot(ctx, p->room_id, p->elevation_z, 0U, tx, ty, gems);
         }
         sim_apply_noise(ctx, p->room_id, tx, ty, (uint8_t)(nrad + 2U));
@@ -1631,9 +1720,9 @@ static void sim_update_player(EngineContext *ctx, uint8_t idx) {
         p->state = STATE_IDLE;
     }
 
-    /* A button: Interact OR Sword Combo 1 */
+    /* A button: Sword Combo 1 immediately if enemy in front, else Interact OR Sword Combo 1 */
     if (input_just_pressed(in, BTN_A)) {
-        if (!sim_try_interact_tile_or_npc(ctx, idx)) {
+        if (sim_enemy_in_front_arc(ctx, p) || !sim_try_interact_tile_or_npc(ctx, idx)) {
             p->state       = STATE_COMBO_1;
             p->state_timer = COMBO_1_TICKS;
             p->anim_phase  = 0U;

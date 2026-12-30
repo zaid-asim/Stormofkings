@@ -1141,7 +1141,7 @@ static void audio_trigger_sfx(AudioState *st, uint8_t sfx_id, uint8_t intensity,
             ch->mod_env.stage = ENV_DECAY;
             ch->mod_env.decay_coeff = audio_scale_rate_for_sr(130, sr);
             ch->mod_env.sustain_q15 = 0;
-            st->impact_flash = 255u;
+            st->impact_flash = 64u;
             break;
 
         case SFX_HIT_IMPACT:
@@ -1155,7 +1155,7 @@ static void audio_trigger_sfx(AudioState *st, uint8_t sfx_id, uint8_t intensity,
             ch->amp_env.stage = ENV_DECAY;
             ch->amp_env.decay_coeff = audio_scale_rate_for_sr(180, sr);
             ch->amp_env.sustain_q15 = 0;
-            st->impact_flash = 220u;
+            st->impact_flash = 72u;
             break;
 
         case SFX_DIG_EARTH:
@@ -1390,7 +1390,7 @@ static void audio_trigger_sfx(AudioState *st, uint8_t sfx_id, uint8_t intensity,
             ch->amp_env.stage = ENV_DECAY;
             ch->amp_env.decay_coeff = audio_scale_rate_for_sr(100, sr);
             ch->amp_env.sustain_q15 = 0;
-            st->impact_flash = 200u;
+            st->impact_flash = 96u;
             break;
 
         default:

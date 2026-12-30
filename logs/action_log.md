@@ -255,3 +255,23 @@ All timestamps are UTC. Secrets, tokens, credentials, and raw private chain-of-t
 - Created `README.md`, `docs/media/{title,customize,village,split4,anim_strips,tileset}.png`
 - Modified `builds/v2/index.html`
 - Updated `logs/sessions/session_002_v2_mobile_and_rpak.md`, `logs/action_log.md`
+
+---
+
+## Session 002 — Turn 3 — 2026-12-30T05:41:57Z–05:49:40Z (`builds/v3/` Combat Fix, Shake Fix, Mining Quarry, Dialogues & Bright Visuals)
+
+### Subagents Run (Rule 11)
+- `Combat & Shake Fix Engineer`: `src/core/mod_sim.c`, `src/audio/mod_audio.c` (exit 0, zero warnings, zero forbidden symbols)
+- `Dungeon & Dialogue Designer`: `assets_src/maps/dungeon_f1.json`, `src/core/world_maps.c`, `src/core/npc_data.c` (`587` diggable tiles, `2` open / `10` sealed chests, `148` verified waypoints, all `32` dialogues rewritten)
+- `Visual Polish & Shake Fix Engineer`: `src/gfx/render_sw_4bpp.c` (removed `impact_flash` shake, vivid Day/Dungeon palettes, soft cobblestone, neighbor base tiles, real title torches, word-wrapped dialogue box)
+
+### Verification Gates
+- `make audit && make test && make san && make previews && make wasm` → **exit 0**
+- `builds/v3/`: `812 KB` total (`assets_tier1.rpak` 214 KB, `zaid_asim.data` 214 KB, `zaid_asim.js` 96 KB, `zaid_asim.wasm` 255 KB, `index.html` 27 KB)
+- `docs/media/{title,customize,village,split4}.png` refreshed to `v3` and visually inspected.
+
+### Files Created / Modified
+- `src/core/mod_sim.c`, `src/audio/mod_audio.c`, `src/gfx/render_sw_4bpp.c`
+- `assets_src/maps/dungeon_f1.json`, `src/core/world_maps.c`, `src/core/npc_data.c`
+- `builds/v3/*`, `index.html`, `Makefile`, `docs/media/{title,customize,village,split4}.png`
+- `logs/sessions/session_002_v2_mobile_and_rpak.md`, `logs/action_log.md`
