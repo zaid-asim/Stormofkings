@@ -33,6 +33,7 @@ The 14 unpacked visual packs already cover the **core dungeon loop**, **bright v
 | `V15`–`V19` | `animals-farm-pixel-art-sprites/PNG/Without_shadow/` (`Bull`, `Sheep`, `Piglet`, `Rooster`, `Chick`) | `7×9`–`21×22` | Full 4-dir shadow-free farm animal set (plus `Calf`, `Lamb`, `Turkey` not shown on sheet). |
 | `V20` | `main-characters-home/PNG/cat_animation.png` | `~16×16` | Animated village cat (select awake rows lower down the sheet). |
 
+<<<<<<< HEAD
 ### C. Houses, Buildings, Roofs, Doors & Stalls (`H1`–`H12`)
 | ID | Source Pack & Sprite | Size | Role Fit |
 |---|---|---|---|
@@ -106,3 +107,11 @@ When sourcing or generating the missing packs above, filter strictly for:
   5. `"top down pixel art mining pickaxe swing animation"`
   6. `"top down pixel art ore veins sandstone basalt cave tileset 16x16"`
   7. `"top down pixel art medieval village buildings tavern arena guildhall"`
+=======
+## 4. Candidate Selection Needed Before Final `builds/v5/` Pack
+Please pick from `build/ingestion_audit/v5_character_and_house_candidates.png`:
+- **Hero (`P1`–`P3`):** `P1` (`ranger`), `P2` (`spellblade`), `P3` (`warden`), or keep modular hero?
+- **Villagers (`V1`–`V10`):** Which to map for Blacksmith, Soup Chef, and villagers?
+  - **WARNING — `Master_Idle_without_shadow.png` (`V1`):** Do **NOT** use the raw `48×80` cell crop for Bram the Blacksmith; the sheet has a workbench, jars, and bed baked directly into the cell. Re-slice the character tightly or use a redrawn/clean villager sprite in `builds/v6/`.
+- **Houses (`H1`–`H4`):** `H1` (`Home exterior.png`), `H2` (`house_details.png`), `H3` (`Workshop Exterior_house.png`), `H4` (`Walls_street.png`)?
+>>>>>>> e2453bacbb07fa305a0a7d3589d73ca599fdec47
