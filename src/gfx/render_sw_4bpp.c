@@ -1278,9 +1278,7 @@ static bool rsw_draw_tall_prop_rpak(
     }
 
     rsw_tint_palette_16(base_pal, pal, tint_565, tint_str, lum);
-    if (tid == TILE_TREE) {
-        rsw_rect_blend_clip(fb, rect, foot_sx - 8, foot_sy - 2, 16, 4, RSW_COL_OUTLINE_IND, 100U);
-    } else {
+    if (tid != TILE_TREE) {
         rsw_rect_blend_clip(fb, rect, foot_sx - 6, foot_sy - 2, 12, 4, RSW_COL_OUTLINE_IND, 100U);
     }
     dst_x = (fax > 0U && fax < fw) ? (foot_sx - (int32_t)fax) : (foot_sx - (int32_t)(fw >> 1));
@@ -1532,7 +1530,7 @@ static bool rsw_draw_enemy_rpak(
     bool flip_x = (a->facing_dir == DIR_WEST);
 
     if (assets == NULL || assets->rpak_data == NULL ||
-        a->kind == ACTOR_BOSS || a->kind == ACTOR_MINER || a->kind == ACTOR_ANIMAL) {
+        a->kind == ACTOR_BOSS || a->kind == ACTOR_MINER) {
         return false;
     }
 
@@ -2312,7 +2310,6 @@ static void rsw_draw_tall_prop(
         uint16_t leaf0 = rsw_tint_pixel(RSW_RGB(38, 84, 56), tint_565, tint_str, lum);
         uint16_t leaf1 = rsw_tint_pixel(RSW_RGB(62, 126, 68), tint_565, tint_str, lum);
         uint16_t leaf2 = rsw_tint_pixel(RSW_RGB(108, 174, 86), tint_565, tint_str, lum);
-        rsw_rect_blend_clip(fb, rect, foot_sx - 7, foot_sy - 2, 14, 4, RSW_COL_OUTLINE_IND, 100U);
         render_sw_rect_fill_clip(fb, rect, foot_sx - 3, foot_sy - 11, 6, 11, RSW_COL_OUTLINE_UMB);
         render_sw_rect_fill_clip(fb, rect, foot_sx - 2, foot_sy - 10, 4, 9, trunk);
         /* Lush layered canopy */
@@ -2545,115 +2542,6 @@ static void rsw_draw_enemy(
     uint8_t subtype = (uint8_t)((a->ai_state_and_kind >> 3) & 0x1FU);
     uint8_t ai_st = (uint8_t)(a->ai_state_and_kind & 0x07U);
     int32_t bob = ((a->anim_phase & 0x80U) != 0U) ? -1 : 0;
-
-    if (a->kind == ACTOR_ANIMAL) {
-        int32_t walk_bob = (a->step_progress > 0U && ((frame_count >> 2) & 1U)) ? -1 : 0;
-        int32_t leg = (a->step_progress > 0U) ? (((frame_count >> 2) & 1U) ? 1 : -1) : 0;
-        int32_t dir_x = (a->facing_dir == DIR_WEST) ? -1 : 1;
-        if (subtype == ANIMAL_SHEEP) {
-            /* Ref: Sheep — fluffy taupe-cream wool, pale cream face, curled ears, dark hooves */
-            uint16_t out  = RSW_RGB(59, 43, 35);
-            uint16_t wool0= RSW_RGB(123, 95, 78);
-            uint16_t wool1= RSW_RGB(163, 130, 107);
-            uint16_t wool2= RSW_RGB(200, 168, 141);
-            uint16_t face = RSW_RGB(234, 228, 216);
-            uint16_t eye  = RSW_RGB(28, 38, 52);
-            rsw_rect_blend_clip(fb, rect, foot_sx - 6, foot_sy - 2, 12, 3, RSW_COL_OUTLINE_IND, 100U);
-            /* Stubby black hooves */
-            render_sw_rect_fill_clip(fb, rect, foot_sx - 4, foot_sy - 3 + leg, 2, 3, out);
-            render_sw_rect_fill_clip(fb, rect, foot_sx + 2, foot_sy - 3 - leg, 2, 3, out);
-            /* Fluffy rounded wool body */
-            render_sw_rect_fill_clip(fb, rect, foot_sx - 6, foot_sy - 12 + walk_bob, 12, 9, out);
-            render_sw_rect_fill_clip(fb, rect, foot_sx - 7, foot_sy - 10 + walk_bob, 14, 6, out);
-            render_sw_rect_fill_clip(fb, rect, foot_sx - 5, foot_sy - 11 + walk_bob, 10, 7, wool1);
-            render_sw_rect_fill_clip(fb, rect, foot_sx - 6, foot_sy - 9 + walk_bob, 12, 4, wool0);
-            render_sw_rect_fill_clip(fb, rect, foot_sx - 4, foot_sy - 11 + walk_bob, 8, 3, wool2);
-            /* Pale cream face & curled ears */
-            if (a->facing_dir == DIR_NORTH) {
-                render_sw_rect_fill_clip(fb, rect, foot_sx - 2, foot_sy - 8 + walk_bob, 4, 3, wool2);
-            } else {
-                int32_t fx = foot_sx + ((a->facing_dir == DIR_EAST) ? 3 : (a->facing_dir == DIR_WEST ? -3 : 0));
-                render_sw_rect_fill_clip(fb, rect, fx - 3, foot_sy - 11 + walk_bob, 6, 5, out);
-                render_sw_rect_fill_clip(fb, rect, fx - 2, foot_sy - 10 + walk_bob, 4, 3, face);
-                render_sw_pixel_clip(fb, rect, fx - 1, foot_sy - 9 + walk_bob, eye);
-                render_sw_pixel_clip(fb, rect, fx + 1, foot_sy - 9 + walk_bob, eye);
-                render_sw_pixel_clip(fb, rect, fx, foot_sy - 8 + walk_bob, out);
-            }
-        } else if (subtype == ANIMAL_BULL) {
-            /* Ref: Bull — espresso-brown coat, rosy muzzle, curved terracotta horns, tufted tail */
-            uint16_t out  = RSW_RGB(38, 28, 24);
-            uint16_t coat0= RSW_RGB(61, 47, 39);
-            uint16_t coat1= RSW_RGB(90, 70, 56);
-            uint16_t muz  = RSW_RGB(212, 136, 128);
-            uint16_t horn = RSW_RGB(154, 86, 56);
-            rsw_rect_blend_clip(fb, rect, foot_sx - 8, foot_sy - 2, 16, 4, RSW_COL_OUTLINE_IND, 115U);
-            render_sw_rect_fill_clip(fb, rect, foot_sx - 6, foot_sy - 4 + leg, 3, 4, out);
-            render_sw_rect_fill_clip(fb, rect, foot_sx + 3, foot_sy - 4 - leg, 3, 4, out);
-            render_sw_rect_fill_clip(fb, rect, foot_sx - 8, foot_sy - 15 + walk_bob, 16, 11, out);
-            render_sw_rect_fill_clip(fb, rect, foot_sx - 7, foot_sy - 14 + walk_bob, 14, 9, coat0);
-            render_sw_rect_fill_clip(fb, rect, foot_sx - 6, foot_sy - 14 + walk_bob, 12, 4, coat1);
-            /* Curved horns */
-            render_sw_rect_fill_clip(fb, rect, foot_sx - 6, foot_sy - 18 + walk_bob, 2, 3, horn);
-            render_sw_rect_fill_clip(fb, rect, foot_sx + 4, foot_sy - 18 + walk_bob, 2, 3, horn);
-            /* Rosy muzzle & dark eyes */
-            render_sw_rect_fill_clip(fb, rect, foot_sx - 4, foot_sy - 9 + walk_bob, 8, 4, muz);
-            render_sw_pixel_clip(fb, rect, foot_sx - 2, foot_sy - 7 + walk_bob, out);
-            render_sw_pixel_clip(fb, rect, foot_sx + 1, foot_sy - 7 + walk_bob, out);
-            render_sw_pixel_clip(fb, rect, foot_sx - 4, foot_sy - 12 + walk_bob, RSW_COL_WHITE);
-            render_sw_pixel_clip(fb, rect, foot_sx + 3, foot_sy - 12 + walk_bob, RSW_COL_WHITE);
-        } else if (subtype == ANIMAL_ROOSTER) {
-            /* Ref: Rooster — red comb & wattle, golden-amber chest, emerald-teal curved tail */
-            uint16_t out  = RSW_RGB(29, 50, 56);
-            uint16_t gold = RSW_RGB(234, 166, 56);
-            uint16_t amb  = RSW_RGB(196, 118, 36);
-            uint16_t red  = RSW_RGB(201, 52, 44);
-            uint16_t teal = RSW_RGB(42, 79, 56);
-            rsw_rect_blend_clip(fb, rect, foot_sx - 4, foot_sy - 1, 8, 2, RSW_COL_OUTLINE_IND, 90U);
-            render_sw_rect_fill_clip(fb, rect, foot_sx - 2, foot_sy - 3 + leg, 1, 3, amb);
-            render_sw_rect_fill_clip(fb, rect, foot_sx + 1, foot_sy - 3 - leg, 1, 3, amb);
-            /* Dark emerald curved tail */
-            render_sw_rect_fill_clip(fb, rect, foot_sx - (4 * dir_x) - 2, foot_sy - 10 + walk_bob, 5, 5, teal);
-            /* Golden chest & body */
-            render_sw_rect_fill_clip(fb, rect, foot_sx - 4, foot_sy - 9 + walk_bob, 8, 6, out);
-            render_sw_rect_fill_clip(fb, rect, foot_sx - 3, foot_sy - 8 + walk_bob, 6, 4, gold);
-            render_sw_rect_fill_clip(fb, rect, foot_sx - 2, foot_sy - 5 + walk_bob, 4, 2, out);
-            /* Comb & wattle */
-            render_sw_rect_fill_clip(fb, rect, foot_sx - 1, foot_sy - 12 + walk_bob, 3, 2, red);
-            render_sw_pixel_clip(fb, rect, foot_sx + (2 * dir_x), foot_sy - 8 + walk_bob, red);
-            render_sw_pixel_clip(fb, rect, foot_sx + (3 * dir_x), foot_sy - 9 + walk_bob, RSW_COL_GOLD_HI);
-            render_sw_pixel_clip(fb, rect, foot_sx + dir_x, foot_sy - 9 + walk_bob, out);
-        } else if (subtype == ANIMAL_CHICK) {
-            /* Ref: Chick — tiny golden-peach puffball, yellow beak, stick feet */
-            uint16_t out  = RSW_RGB(108, 62, 32);
-            uint16_t body = RSW_RGB(240, 190, 116);
-            uint16_t shd  = RSW_RGB(214, 145, 72);
-            rsw_rect_blend_clip(fb, rect, foot_sx - 3, foot_sy - 1, 6, 2, RSW_COL_OUTLINE_IND, 80U);
-            render_sw_pixel_clip(fb, rect, foot_sx - 1, foot_sy - 2 + leg, out);
-            render_sw_pixel_clip(fb, rect, foot_sx + 1, foot_sy - 2 - leg, out);
-            render_sw_rect_fill_clip(fb, rect, foot_sx - 3, foot_sy - 7 + walk_bob, 6, 5, out);
-            render_sw_rect_fill_clip(fb, rect, foot_sx - 2, foot_sy - 6 + walk_bob, 4, 3, body);
-            render_sw_rect_fill_clip(fb, rect, foot_sx - 2, foot_sy - 4 + walk_bob, 4, 1, shd);
-            render_sw_pixel_clip(fb, rect, foot_sx + dir_x, foot_sy - 5 + walk_bob, out);
-            render_sw_pixel_clip(fb, rect, foot_sx + (2 * dir_x), foot_sy - 5 + walk_bob, RSW_COL_GOLD_HI);
-        } else {
-            /* Ref: Piglet — soft dusty-rose pink, floppy ears, upturned snout, curly tail */
-            uint16_t out  = RSW_RGB(140, 75, 72);
-            uint16_t pk0  = RSW_RGB(190, 114, 104);
-            uint16_t pk1  = RSW_RGB(224, 152, 138);
-            rsw_rect_blend_clip(fb, rect, foot_sx - 5, foot_sy - 2, 10, 3, RSW_COL_OUTLINE_IND, 95U);
-            render_sw_rect_fill_clip(fb, rect, foot_sx - 3, foot_sy - 3 + leg, 2, 3, out);
-            render_sw_rect_fill_clip(fb, rect, foot_sx + 1, foot_sy - 3 - leg, 2, 3, out);
-            render_sw_rect_fill_clip(fb, rect, foot_sx - 5, foot_sy - 9 + walk_bob, 10, 6, out);
-            render_sw_rect_fill_clip(fb, rect, foot_sx - 4, foot_sy - 8 + walk_bob, 8, 4, pk0);
-            render_sw_rect_fill_clip(fb, rect, foot_sx - 3, foot_sy - 8 + walk_bob, 6, 2, pk1);
-            /* Floppy ears & snout */
-            render_sw_pixel_clip(fb, rect, foot_sx - 4, foot_sy - 10 + walk_bob, pk0);
-            render_sw_pixel_clip(fb, rect, foot_sx + 3, foot_sy - 10 + walk_bob, pk0);
-            render_sw_pixel_clip(fb, rect, foot_sx + (3 * dir_x), foot_sy - 6 + walk_bob, pk1);
-            render_sw_pixel_clip(fb, rect, foot_sx + dir_x, foot_sy - 7 + walk_bob, RSW_COL_OUTLINE_IND);
-        }
-        return;
-    }
 
     if (a->kind == ACTOR_MINER) {
         int32_t swing = ((frame_count >> 3) & 1U) ? 2 : -1;
@@ -3428,44 +3316,71 @@ static void rsw_render_pause_menu(uint16_t *fb, const EngineContext *ctx) {
 
 static void rsw_render_shop_overlay(uint16_t *fb, const EngineContext *ctx) {
     static const ViewportRect full = { 0, 0, RENDER_SW_WIDTH, RENDER_SW_HEIGHT };
-    static const char *const k_smith[4]  = { "SWORD +1", "PICKAXE +1", "ARMOR +1", "LEAVE" };
+    static const uint16_t k_costs[4] = { 0U, 150U, 450U, 1200U };
+    static const char *const k_sw_names[4] = { "IRON SWORD", "KNIGHT BLADE", "RELIC BLADE", "SWORD MAX" };
+    static const char *const k_pk_names[4] = { "IRON PICK", "STEEL PICK", "SUN PICK", "PICK MAX" };
+    static const char *const k_ar_names[4] = { "LEATHER MAIL", "STEEL PLATE", "AEGIS GUARD", "ARMOR MAX" };
     static const char *const k_soup[5]   = { "ROOT SOUP 25G", "HERB BROTH 30G", "GRAIN STEW 35G", "GINGER TEA 25G", "LEAVE" };
-    static const char *const k_wizard[3] = { "+MAX HEART 120G", "FULL ELIXIR 40G", "LEAVE" };
+    static const char *const k_wizard[4] = { "+MAX HEART 120G", "FULL ELIXIR 40G", "OFFER 3 RELICS", "LEAVE" };
     static const char *const k_wagon[3]  = { "TONIC +3HP 15G", "ROAD FLASK 25G", "LEAVE" };
+    const char *items[5];
+    char smith_buf[3][28];
     const char *title = "TRAVELING WAGON";
-    const char *const *items = k_wagon;
     uint8_t count = 3U;
     uint8_t i;
     int32_t box_h;
 
     if (ctx->shop_kind == 1U) {
+        uint8_t pidx = (ctx->shop_player_idx < ctx->local_players) ? ctx->shop_player_idx : 0U;
+        const PlayerProfile *prof = &ctx->profiles[pidx];
+        uint8_t ts = (prof->sword_tier >= 1U && prof->sword_tier <= 4U) ? (uint8_t)(prof->sword_tier - 1U) : 0U;
+        uint8_t tp = (prof->pickaxe_tier >= 1U && prof->pickaxe_tier <= 4U) ? (uint8_t)(prof->pickaxe_tier - 1U) : 0U;
+        uint8_t ta = (prof->armor_tier >= 1U && prof->armor_tier <= 4U) ? (uint8_t)(prof->armor_tier - 1U) : 0U;
+        static const char *const k_lbl_cost[4] = { " 150G", " 450G", " 1200G", "" };
+        const char *src[3];
+        uint8_t tiers[3];
+        uint8_t si;
+        src[0] = k_sw_names[ts]; tiers[0] = ts;
+        src[1] = k_pk_names[tp]; tiers[1] = tp;
+        src[2] = k_ar_names[ta]; tiers[2] = ta;
+        (void)k_costs;
+        for (si = 0U; si < 3U; si++) {
+            uint8_t p = 0U, q = 0U;
+            while (src[si][p] != '\0' && p < 18U) { smith_buf[si][p] = src[si][p]; p++; }
+            while (k_lbl_cost[tiers[si]][q] != '\0' && p < 26U) { smith_buf[si][p++] = k_lbl_cost[tiers[si]][q++]; }
+            smith_buf[si][p] = '\0';
+            items[si] = smith_buf[si];
+        }
+        items[3] = "LEAVE";
         title = "BRAM BLACKSMITH";
-        items = k_smith;
         count = 4U;
     } else if (ctx->shop_kind == 2U) {
         title = "SOUP PAVILION";
-        items = k_soup;
+        for (i = 0U; i < 5U; i++) { items[i] = k_soup[i]; }
         count = 5U;
     } else if (ctx->shop_kind == 3U) {
         title = "ARCANE SHRINE";
-        items = k_wizard;
+        for (i = 0U; i < 4U; i++) { items[i] = k_wizard[i]; }
+        count = 4U;
+    } else {
+        for (i = 0U; i < 3U; i++) { items[i] = k_wagon[i]; }
         count = 3U;
     }
 
     box_h = 34 + (int32_t)count * 15;
     rsw_rect_blend_clip(fb, &full, 0, 0, RENDER_SW_WIDTH, RENDER_SW_HEIGHT, RSW_COL_OUTLINE_IND, 130U);
-    render_sw_rect_fill_clip(fb, &full, 72, 54, 176, box_h, RSW_COL_TEXT_BG);
-    render_sw_rect_border_clip(fb, &full, 72, 54, 176, box_h, RSW_COL_STONE_LIGHT);
-    render_sw_rect_border_clip(fb, &full, 73, 55, 174, box_h - 2, RSW_COL_GOLD_MID);
-    render_sw_draw_text_5x7(fb, &full, 90, 65, title, RSW_COL_GOLD_HI, RSW_COL_OUTLINE_IND);
+    render_sw_rect_fill_clip(fb, &full, 62, 54, 196, box_h, RSW_COL_TEXT_BG);
+    render_sw_rect_border_clip(fb, &full, 62, 54, 196, box_h, RSW_COL_STONE_LIGHT);
+    render_sw_rect_border_clip(fb, &full, 63, 55, 194, box_h - 2, RSW_COL_GOLD_MID);
+    render_sw_draw_text_5x7(fb, &full, 82, 65, title, RSW_COL_GOLD_HI, RSW_COL_OUTLINE_IND);
 
     for (i = 0U; i < count; i++) {
         bool sel = (ctx->shop_cursor == i);
         int32_t ty = 83 + (int32_t)i * 15;
         if (sel) {
-            render_sw_draw_text_5x7(fb, &full, 86, ty, ">", RSW_COL_GOLD_HI, RSW_COL_OUTLINE_IND);
+            render_sw_draw_text_5x7(fb, &full, 76, ty, ">", RSW_COL_GOLD_HI, RSW_COL_OUTLINE_IND);
         }
-        render_sw_draw_text_5x7(fb, &full, 98, ty, items[i], sel ? RSW_COL_GOLD_HI : RSW_COL_WHITE, RSW_COL_TEXT_SHADOW);
+        render_sw_draw_text_5x7(fb, &full, 88, ty, items[i], sel ? RSW_COL_GOLD_HI : RSW_COL_WHITE, RSW_COL_TEXT_SHADOW);
     }
 }
 

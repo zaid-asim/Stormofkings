@@ -1060,12 +1060,32 @@ static bool sim_try_interact_tile_or_npc(EngineContext *ctx, uint8_t player_idx)
         }
         if (ftid == TILE_SIGNPOST) {
             if (p->room_id == ROOM_ID_VILLAGE) {
-                if (fy < 22) {
-                    sim_open_dialogue(ctx, "N: Ancient Temple & Dungeon  |  W: Forge & Tailor  |  E: Gym");
-                } else if (fy > 35) {
-                    sim_open_dialogue(ctx, "E: Community Center  |  W: Barns & Pasture  |  N: Market Plaza");
+                if (ctx->quest_kind == 0U) {
+                    static const uint8_t k_qgoal[3] = { 5U, 3U, 2U };
+                    static const uint16_t k_qrew[3] = { 60U, 80U, 50U };
+                    uint8_t qk = (uint8_t)((sim_hash_u32(ctx->sim_tick_count + 11U) % 3U) + 1U);
+                    ctx->quest_kind     = qk;
+                    ctx->quest_progress = 0U;
+                    ctx->quest_goal     = k_qgoal[qk - 1U];
+                    ctx->quest_reward   = k_qrew[qk - 1U];
+                    if (qk == 1U) {
+                        sim_open_dialogue(ctx, "Task: Dig 5 dungeon rocks! Reward: 60 Gems.");
+                    } else if (qk == 2U) {
+                        sim_open_dialogue(ctx, "Task: Defeat 3 dungeon mobs! Reward: 80 Gems.");
+                    } else {
+                        sim_open_dialogue(ctx, "Task: Catch 2 river fish! Reward: 50 Gems.");
+                    }
                 } else {
-                    sim_open_dialogue(ctx, "S: River Fishing & Homes  |  W: Traveling Wagon  |  E: Barns");
+                    char qmsg[96];
+                    sim_copy_str(qmsg, sizeof(qmsg), (ctx->quest_kind == 1U) ? "Quest Dig: " :
+                                 ((ctx->quest_kind == 2U) ? "Quest Slay: " : "Quest Fish: "));
+                    sim_append_u32(qmsg, sizeof(qmsg), ctx->quest_progress);
+                    sim_append_str(qmsg, sizeof(qmsg), "/");
+                    sim_append_u32(qmsg, sizeof(qmsg), ctx->quest_goal);
+                    sim_append_str(qmsg, sizeof(qmsg), "  (Reward ");
+                    sim_append_u32(qmsg, sizeof(qmsg), ctx->quest_reward);
+                    sim_append_str(qmsg, sizeof(qmsg), "G)");
+                    sim_open_dialogue(ctx, qmsg);
                 }
             } else if (p->room_id == ROOM_ID_GYM) {
                 sim_open_dialogue(ctx, "Village Gym: Defeat 5 Guardians! Clear fast for a high score.");
@@ -1173,7 +1193,7 @@ static bool sim_enemy_in_front_arc(const EngineContext *ctx, const Actor *p) {
         const Actor *e = &ctx->enemies[i];
         bool is_bat;
         if ((e->actor_flags & AFLAG_ACTIVE) == 0U || e->room_id != p->room_id ||
-            e->kind == ACTOR_MINER || e->kind == ACTOR_ANIMAL) {
+            e->kind == ACTOR_MINER) {
             continue;
         }
         is_bat = (e->kind == ACTOR_MOB && sim_ai_subtype(e) == MOB_BAT);
@@ -1212,7 +1232,7 @@ static void sim_try_sword_hit_enemies(EngineContext *ctx, uint8_t player_idx, ui
         bool in_arc;
         bool is_bat;
         if ((e->actor_flags & AFLAG_ACTIVE) == 0U || e->room_id != p->room_id ||
-            e->kind == ACTOR_MINER || e->kind == ACTOR_ANIMAL) {
+            e->kind == ACTOR_MINER) {
             continue;
         }
         is_bat = (e->kind == ACTOR_MOB && sim_ai_subtype(e) == MOB_BAT);
@@ -2111,31 +2131,6 @@ static void sim_update_enemies(EngineContext *ctx) {
             continue;
         }
 
-        /* PEACEFUL ROAMING VILLAGE FARM ANIMALS (zero combat, zero shop) */
-        if (e->kind == ACTOR_ANIMAL) {
-            if (e->step_progress == 0U &&
-                (ctx->sim_tick_count % 56U) == ((uint32_t)i * 13U % 56U)) {
-                uint32_t ah = sim_hash_u32(ctx->sim_tick_count + (uint32_t)i * 37U);
-                if ((ah & 3U) != 0U) {
-                    uint8_t ad = (uint8_t)((ah >> 2) & 3U);
-                    int16_t nx = (int16_t)(e->tile_x + k_dir_dx[ad]);
-                    int16_t ny = (int16_t)(e->tile_y + k_dir_dy[ad]);
-                    if (nx >= 12 && nx <= 54 && ny >= 18 && ny <= 52) {
-                        uint16_t ntid = sim_effective_tile_id(map, room, nx, ny);
-                        if (ntid == TILE_GRASS || ntid == TILE_GRASS_TALL ||
-                            ntid == TILE_FLOWER || ntid == TILE_PATH ||
-                            ntid == TILE_COBBLESTONE) {
-                            sim_try_start_step(ctx, e, ad, false);
-                            if (e->step_progress > 0U) {
-                                e->step_speed = 10U; /* calm unhurried stroll */
-                            }
-                        }
-                    }
-                }
-            }
-            continue;
-        }
-
         /* Damage any living unhidden player on same tile/elevation */
         {
             uint8_t p_idx;
@@ -2682,7 +2677,13 @@ static void sim_update_world_entities(EngineContext *ctx) {
                 continue;
             }
             if (pl->tile_x == lp->tile_x && pl->tile_y == lp->tile_y) {
-                if (lp->kind == 2U) {
+                if (lp->kind == 1U) {
+                    if (ctx->relic_count < 99U) {
+                        ctx->relic_count++;
+                    }
+                    sim_add_gems(ctx, p_idx, lp->value);
+                    sim_open_dialogue(ctx, "Found a Relic! Bring 3 to the Arcane Shrine.");
+                } else if (lp->kind == 2U) {
                     ctx->profiles[p_idx].heart_shards++;
                     if (ctx->profiles[p_idx].heart_shards >= 4U &&
                         ctx->profiles[p_idx].max_hp < 24U) {
@@ -2965,7 +2966,7 @@ static void sim_tick_menu(EngineContext *ctx) {
 static uint8_t sim_shop_item_count(uint8_t shop_kind) {
     if (shop_kind == 1U) { return 4U; } /* Smith: Sword, Pickaxe, Armor, Leave */
     if (shop_kind == 2U) { return 5U; } /* Soup: 4 soups + Leave */
-    if (shop_kind == 3U) { return 3U; } /* Wizard: +Max Heart, Full Heal, Leave */
+    if (shop_kind == 3U) { return 4U; } /* Arcane Shrine: +Max Heart, Full Elixir, 3 Relics, Leave */
     return 3U;                          /* Wagon: Cheaper Tonic, Flask, Leave */
 }
 
@@ -3090,6 +3091,25 @@ static void sim_tick_shop(EngineContext *ctx) {
                 sim_open_dialogue(ctx, "Full Elixir restored every heart.");
             } else {
                 sim_open_dialogue(ctx, "Need 40 gems for the Full Elixir.");
+            }
+        } else if (ctx->shop_cursor == 2U) {
+            if (ctx->relic_count >= 3U) {
+                ctx->relic_count = (uint8_t)(ctx->relic_count - 3U);
+                if (prof->max_hp < 24U) {
+                    prof->max_hp = (uint8_t)(prof->max_hp + 2U);
+                    p->max_hp = prof->max_hp;
+                }
+                p->hp = p->max_hp;
+                sim_add_gems(ctx, pidx, 100U);
+                ctx->save_dirty = 1U;
+                sim_emit_audio(ctx, AUD_CMD_TRIGGER_FANFARE, 3U, 0U, 0U, 0U);
+                sim_open_dialogue(ctx, "3 Relics offered! +1 Max Heart & +100 Gems!");
+            } else {
+                char rmsg[64];
+                sim_copy_str(rmsg, sizeof(rmsg), "Relics held: ");
+                sim_append_u32(rmsg, sizeof(rmsg), ctx->relic_count);
+                sim_append_str(rmsg, sizeof(rmsg), "/3. Dig dungeon vaults!");
+                sim_open_dialogue(ctx, rmsg);
             }
         }
     } else {
@@ -3319,45 +3339,6 @@ bool engine_init(
                                (int16_t)(vmap != NULL ? vmap->spawn_y : 8U),
                                vmap != NULL ? vmap->spawn_z : 0U,
                                DIR_SOUTH);
-    }
-
-    /* Spawn 12 peaceful roaming Village farm animals (Sheep, Bull, Rooster, Chick, Piglet — NO animal shop!) */
-    {
-        static const struct { uint8_t sub; int16_t x; int16_t y; uint8_t dir; } k_animals[12] = {
-            { ANIMAL_SHEEP,   24, 24, DIR_EAST  },
-            { ANIMAL_SHEEP,   27, 22, DIR_SOUTH },
-            { ANIMAL_SHEEP,   47, 26, DIR_WEST  },
-            { ANIMAL_SHEEP,   19, 46, DIR_EAST  },
-            { ANIMAL_BULL,    48, 28, DIR_SOUTH },
-            { ANIMAL_BULL,    16, 47, DIR_EAST  },
-            { ANIMAL_ROOSTER, 35, 22, DIR_WEST  },
-            { ANIMAL_ROOSTER, 21, 45, DIR_EAST  },
-            { ANIMAL_CHICK,   34, 23, DIR_SOUTH },
-            { ANIMAL_CHICK,   22, 46, DIR_WEST  },
-            { ANIMAL_PIGLET,  45, 27, DIR_SOUTH },
-            { ANIMAL_PIGLET,  18, 44, DIR_EAST  }
-        };
-        uint8_t ai;
-        for (ai = 0U; ai < 12U; ai++) {
-            uint8_t slot = (uint8_t)(MAX_ENEMIES - 12U + ai);
-            Actor *an = &ctx->enemies[slot];
-            memset(an, 0, sizeof(*an));
-            an->entity_id   = (uint16_t)(600U + ai);
-            an->kind        = ACTOR_ANIMAL;
-            an->room_id     = ROOM_ID_VILLAGE;
-            an->elevation_z = 0U;
-            an->tile_x      = k_animals[ai].x;
-            an->tile_y      = k_animals[ai].y;
-            an->prev_tile_x = an->tile_x;
-            an->prev_tile_y = an->tile_y;
-            an->facing_dir  = k_animals[ai].dir;
-            an->hp          = 1U;
-            an->max_hp      = 1U;
-            an->owner_id    = 0xFFU;
-            an->revive_target = 0xFFU;
-            an->actor_flags = AFLAG_ACTIVE;
-            sim_set_ai(an, AI_PATROL, k_animals[ai].sub);
-        }
     }
 
     ctx->renderer   = renderer;

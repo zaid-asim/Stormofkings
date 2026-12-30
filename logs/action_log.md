@@ -373,3 +373,9 @@ All timestamps are UTC. Secrets, tokens, credentials, and raw private chain-of-t
   - `make audit && make test && make san` → exit 0 (`PASS: zero forbidden symbols`, `ALL UNIT TESTS PASSED`)
   - `make previews BUILD_VER=v9 && make wasm BUILD_VER=v9` → exit 0 (`builds/v9/` = `592 KB`)
 - **Rationale:** Shipped `builds/v9/` fixing the Hero cobalt palette overwrite, preserving all 3 Vampires & monsters, adding the animated `APP_MODE_BARREL` hideout menu (paused world clock + global 30 s `+1 Heart` cooldown + Tonic 15G), 2 red-timber Village Barns & 12 peaceful native C99 farm animals (no animal shop), 5 unique animated Gym Bosses + stopwatch/score, bridge N/S fix, water reflections, tree path-underlay fix, working signboards, Hearty Grain Stew buff, active NPC errand strolling, and universal controls + mobile landscape fullscreen lock.
+
+## 2026-12-30 — `builds/v10/` Release (All Animals & Tree Shadows Removed, Relic Shrine, Quests & Named Blacksmith)
+- **Session:** Session 009 (`logs/sessions/session_009_v10_release.md`)
+- **Files Modified/Added:** `src/core/engine_types.h`, `src/core/mod_sim.c`, `src/gfx/render_sw_4bpp.c`, `builds/v10/*`, `docs/media/{title,customize,village,split4}.png`, `index.html`, `logs/INDEX.md`, `logs/sessions/session_009_v10_release.md`.
+- **Commands & Exit Codes:** `make audit && make test && make san && make previews BUILD_VER=v10 && make wasm BUILD_VER=v10` → exit 0 (`builds/v10/` = `580 KB`).
+- **Rationale:** Immediately removed all animals/horse riding and all tree shadows per user instructions, and shipped Relic Shrine turn-in (`3 Relics → +1 Max Heart + 100G`), Signboard Quests, and named Blacksmith gear with live prices.

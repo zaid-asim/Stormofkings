@@ -69,7 +69,7 @@
 #define MAX_NAMED_NPCS            20U
 #define MAX_AMBIENT_NPCS          12U
 #define MAX_TOTAL_NPCS            (MAX_NAMED_NPCS + MAX_AMBIENT_NPCS)  /* 32 */
-#define MAX_ENEMIES               40U
+#define MAX_ENEMIES               32U
 #define MAX_LOOT_PILES            32U
 #define MAX_TRAPS                 8U
 #define MAX_PARTICLES             64U
@@ -93,17 +93,7 @@ enum {
     ACTOR_STALKER = 2,
     ACTOR_MOB     = 3,
     ACTOR_BOSS    = 4,
-    ACTOR_MINER   = 5,
-    ACTOR_ANIMAL  = 6
-};
-
-/* Peaceful roaming Village farm animal subtypes (no shop, ambient only) */
-enum {
-    ANIMAL_SHEEP   = 0,
-    ANIMAL_BULL    = 1,
-    ANIMAL_ROOSTER = 2,
-    ANIMAL_CHICK   = 3,
-    ANIMAL_PIGLET  = 4
+    ACTOR_MINER   = 5
 };
 
 /* Actor states */
@@ -647,6 +637,11 @@ typedef struct EngineContext {
     uint16_t barrel_heal_cd;   /* global 30s (1800 tick) cooldown across ALL barrels */
     uint16_t gym_fight_ticks;  /* live 60 Hz stopwatch for current Gym boss battle */
     uint16_t gym_score;        /* latest Gym boss score */
+    uint8_t  relic_count;      /* collected dungeon relics (turn in 3 at Arcane Shrine!) */
+    uint8_t  quest_kind;       /* 0=none, 1=Dig 5 rock, 2=Slay 3 mobs, 3=Catch 2 fish */
+    uint8_t  quest_progress;
+    uint8_t  quest_goal;
+    uint16_t quest_reward;
 
     /* Core world & entity pools inside SessionArena */
     RoomInstance     rooms[MAX_ACTIVE_ROOMS];
