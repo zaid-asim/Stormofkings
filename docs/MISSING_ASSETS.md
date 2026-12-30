@@ -32,4 +32,5 @@ This document tracks every game role in **Zaid Asim** (`Stormofkings`) that does
 Please pick from `build/ingestion_audit/v5_character_and_house_candidates.png`:
 - **Hero (`P1`–`P3`):** `P1` (`ranger`), `P2` (`spellblade`), `P3` (`warden`), or keep modular hero?
 - **Villagers (`V1`–`V10`):** Which to map for Blacksmith, Soup Chef, and villagers?
+  - **WARNING — `Master_Idle_without_shadow.png` (`V1`):** Do **NOT** use the raw `48×80` cell crop for Bram the Blacksmith; the sheet has a workbench, jars, and bed baked directly into the cell. Re-slice the character tightly or use a redrawn/clean villager sprite in `builds/v6/`.
 - **Houses (`H1`–`H4`):** `H1` (`Home exterior.png`), `H2` (`house_details.png`), `H3` (`Workshop Exterior_house.png`), `H4` (`Walls_street.png`)?

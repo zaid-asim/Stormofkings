@@ -22,3 +22,19 @@ Previous session: [`session_003_v4_pack_ingestion.md`](session_003_v4_pack_inges
    - Hand-plotted sunlit GBA *Minish Cap* meadow grass, swaying tall grass, warm limestone plaza cobble, golden dirt path, fixed `TILE_FLOWER` grass underlay (no black boxes), and redrew expressive 96-frame `body_std` / `body_tall` Hero/Villager sprites with locked `(8, 22)` foot anchors.
    - Repacked `builds/v5/assets_tier1.rpak` (`88` assets, `2,807` frames, `61` palettes, `220.39 KB`).
 5. **Verification:** `make audit` (PASS), `make test` (PASS), `make san` (ASan/UBSan PASS), `make previews` + visual inspection of `audit_hero_anim_5x.png`, `v5_title_3x.png`, `v5_customize_3x.png`, `v5_village_3x.png`, and `v5_split4_3x.png`.
+6. **Artifacts Synced to GitHub (`docs/media/`):**
+   - `docs/media/v5_candidates.png` (exact-color candidate sheet across all 15 packs)
+   - `docs/media/v5_hero_anim_5x.png` (5× zoomed redrawn 16×24 GBA hero animation strip with `(8, 22)` anchor crosshair)
+   - `docs/media/{title,customize,village,split4}.png` (refreshed to `v5`)
+
+## Verbatim User Prompts (Session 004)
+- **Turn 1:** Mid-flight agent handoff directive for `builds/v5/` (audit clean checkout, preserve/complete all 4 tracks: Asset Candidate Auditor, Camera & Walk Anim Engineer, WASM Audio & Pacing Engineer, Exact-Color Pipeline Engineer, pause with `v5_character_and_house_candidates.png` and `docs/MISSING_ASSETS.md`).
+- **Turn 2:** Vision alignment + mandatory full spec read (`docs/01`–`07`) + `builds/v5/` picks (`P1`/best hero, diverse `V1`–`V10`, all `H1`–`H4`, exact-color `.rpak`, `mod_audio.c` WAV RMS/peak check, full visual & automated audit).
+- **Turn 3:** *"The animations you're seeing are kind of broken and also the player isn't looking good in the images which you sent me. Those players are not at all good. Also, the master smith is kind of too broken. It literally includes other things too. So fix everything, redraw some, and use our pixel plans of transcoding and seeing the thing and then making it again and everything."*
+- **Turn 4:** *"So have you logged all transcript and all changes on github and spitted all things in your brain all artifacts and etc things code as I keep switching agents"*
+- **Turn 5:** *"You have to regularly for every major change log things and keep updating all the contexts"*
+
+## Next-Agent Handoff Note (`builds/v6/`)
+- **Live commit:** `4f045c2` (game build `builds/v5/` live on GitHub Pages) + this log/artifact sync commit.
+- **Working tree:** Clean; all 15 asset pack `.zip` files remain untouched in the repo root; `build/` and `raw_packs/` remain gitignored.
+- **Planned for `builds/v6/`:** Village Gym Boss 1 (Stone Warden), Blacksmith / Soup Pavilion / House Customization UI menus, clean re-sliced Blacksmith sprite (never use raw `Master_Idle_without_shadow.png` cell with baked furniture).

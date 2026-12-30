@@ -299,3 +299,43 @@ All timestamps are UTC. Secrets, tokens, credentials, and raw private chain-of-t
 - `tools/ingest_packs.py`, `tools/export_previews.c`, `src/hal/hal_pc_sdl.c`
 - `assets_src/tier1_16px/*` (19 ingested slots), `builds/v4/*`, `docs/media/{title,customize,village,split4}.png`
 - `logs/INDEX.md`, `logs/action_log.md`, `logs/sessions/session_003_v4_pack_ingestion.md`
+
+---
+
+## Session 004 — 2026-12-30T07:42:04Z–10:50:00Z (`builds/v5/`: Visual Rescue, Exact-Color Banks, Walk Anim, Camera Lock & Audio Polish)
+
+### High-Level Rationale
+- Arrived on clean checkout `896b4a1` (none of the previous agent's uncommitted local edits were present on the VM). Unpacked all 15 zip packs into gitignored `build/raw_unpacked/` (read-only, zero isometric used).
+- Read `AGENTS.md`, `docs/PHASE0_LOCKED_DECISIONS.md`, `docs/INGESTION_PLAN.md`, and full spec suite `docs/01_GDD.md` through `docs/07_ASSET_AND_AUDIO_INGESTION.md`.
+- Diagnosed and fixed root causes of:
+  1. Static sliding player (`anim_phase` never incremented during walk/dash/idle in `mod_sim.c`).
+  2. Camera jitter/snap (`cam_wx`/`cam_wy` missed `+TILE_UNITS/2` center offset, plus missing `60 Hz` rAF deadband in `hal_wasm.c`).
+  3. Washed-out OKLab colors (`RPAK_MAX_PALETTES` expanded `32 → 128`, `rsw_boost_vivid_565` removed, per-asset `fpal` preferred in enemy/loot/icon blitters).
+  4. `TILE_FLOWER` black box (added `TILE_FLOWER` to `rsw_is_prop_overlay_tile` and grass-underlay check in `render_sw_4bpp.c`).
+  5. Blocky hero silhouettes & broken village grass/cobble (hand-plotted 96-frame GBA *Minish Cap* `body_std`/`body_tall`, sunlit meadow grass, swaying tall grass, warm limestone plaza pavers, golden dirt paths via `tools/craft_v5_hero_and_village.py`).
+  6. Browser audio (`_wasm_audio_init` real sample-rate sync, `2048`-frame buffer, unlock badge outside canvas, `+3.5 dB` music / `-2.5 dB` SFX gain staging).
+- Installed Emscripten `3.1.6` on the VM and compiled `builds/v5/` (`840 KB` total).
+- Synced brain/audit visual artifacts (`docs/media/v5_hero_anim_5x.png`, `docs/media/v5_candidates.png`) and recorded `Master_Idle_without_shadow.png` baked-furniture warning in `docs/MISSING_ASSETS.md`.
+
+### Verification Gates (All Exit 0)
+- `make audit`: **PASS: zero forbidden symbols**
+- `make test` & `make san` (ASan/UBSan): **ALL UNIT TESTS PASSED** (including new `test_camera_and_walk_anim()` verifying `rel_px_x == 0`, `rel_px_y == 6`, and `>= 4` distinct walk frames)
+- Struct/RAM Budgets: `TileCell = 4 B`, `Actor = 48 B`, `PlayerCustomization = 8 B`, `RoomInstance = 744 B`, `AudioCmd = 8 B`, `AudioVisSync = 8 B`, `ARENA_TOTAL_TIER1_BYTES = 358400 B`
+- Audio RMS/Peak Check (`build/audio_audit/`):
+  - `village_outdoor_to_indoor.wav`: `RMS=-29.50 dBFS`, `PEAK=-13.50 dBFS`, `CLIPS=0`
+  - `village_to_dungeon_hunt.wav`: `RMS=-33.95 dBFS`, `PEAK=-13.50 dBFS`, `CLIPS=0`
+  - `sfx_showcase.wav`: `RMS=-25.00 dBFS`, `PEAK=-3.45 dBFS`, `CLIPS=0`
+- `make previews` + visual inspection of `audit_hero_anim_5x.png`, `original_vs_c99_4bpp_8x.png`, `v5_{title,customize,village,split4}_3x.png`
+- `make wasm BUILD_VER=v5`: **PASS** (`builds/v5/` = `840 KB`, `assets_tier1.rpak` = `220.39 KB`, `61/128` palettes)
+
+### Git Commits
+- `4f045c2`: `feat: publish Zaid Asim builds/v5/ (visual rescue, redrawn GBA hero, exact-color banks, walk anim, camera lock, audio polish)`
+- Follow-up sync commit: Session 004 verbatim transcript, `logs/action_log.md`, `docs/MISSING_ASSETS.md` warning, and `docs/media/v5_{candidates,hero_anim_5x}.png`.
+
+### Files Created / Modified
+- `src/core/mod_sim.c`, `src/gfx/render_sw_4bpp.c`, `src/audio/mod_audio.c`, `src/assets/mod_assets.h`, `src/hal/hal_wasm.c`, `src/hal/hal_pc_sdl.c`
+- `tests/test_runner.c`, `Makefile`, `index.html`, `tools/rpak_packer.c`, `tools/export_previews.c`
+- `tools/ingest_v5_exact.py`, `tools/craft_v5_hero_and_village.py`
+- `assets_src/manifest.json`, `assets_src/palettes/master_palettes.json`, `assets_src/tier1_16px/*` (35 exact-color assets + redrawn hero/village tiles)
+- `builds/v5/*`, `docs/MISSING_ASSETS.md`, `docs/media/{title,customize,village,split4,v5_candidates,v5_hero_anim_5x}.png`
+- `logs/INDEX.md`, `logs/action_log.md`, `logs/sessions/session_004_v5_visual_rescue.md`
