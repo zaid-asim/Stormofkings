@@ -140,3 +140,49 @@ uint8_t input_consume_dash_dir(PlayerInputState *st) {
     st->triggered_dash_dir = (uint8_t)DIR_NONE;
     return dir;
 }
+
+void input_default_action_map(InputActionMap *map) {
+    if (map == NULL) {
+        return;
+    }
+    map->mask[ACT_MOVE_UP]    = (uint16_t)BTN_UP;
+    map->mask[ACT_MOVE_DOWN]  = (uint16_t)BTN_DOWN;
+    map->mask[ACT_MOVE_LEFT]  = (uint16_t)BTN_LEFT;
+    map->mask[ACT_MOVE_RIGHT] = (uint16_t)BTN_RIGHT;
+    map->mask[ACT_PRIMARY]    = (uint16_t)BTN_A;
+    map->mask[ACT_SECONDARY]  = (uint16_t)BTN_B;
+    map->mask[ACT_MENU]       = (uint16_t)BTN_START;
+    map->mask[ACT_PING]       = (uint16_t)BTN_SELECT;
+    map->mask[ACT_DASH]       = (uint16_t)BTN_DASH;
+}
+
+void input_bind_action(InputActionMap *map, InputAction act, uint16_t btn_mask) {
+    if (map == NULL || (unsigned int)act >= (unsigned int)ACT_COUNT) {
+        return;
+    }
+    map->mask[act] = btn_mask;
+}
+
+bool input_action_held(const PlayerInputState *st, const InputActionMap *map, InputAction act) {
+    uint16_t btn_mask;
+    if (st == NULL || map == NULL || (unsigned int)act >= (unsigned int)ACT_COUNT) {
+        return false;
+    }
+    btn_mask = map->mask[act];
+    if (btn_mask == 0U) {
+        return false;
+    }
+    return input_is_held(st, btn_mask);
+}
+
+bool input_action_pressed(const PlayerInputState *st, const InputActionMap *map, InputAction act) {
+    uint16_t btn_mask;
+    if (st == NULL || map == NULL || (unsigned int)act >= (unsigned int)ACT_COUNT) {
+        return false;
+    }
+    btn_mask = map->mask[act];
+    if (btn_mask == 0U) {
+        return false;
+    }
+    return ((st->curr_pad & btn_mask) != 0U) && ((st->prev_pad & btn_mask) == 0U);
+}

@@ -14,6 +14,7 @@
 #define BTN_B      (1U << 5) /* Pickaxe / Dash / Dodge / Back */
 #define BTN_START  (1U << 6) /* Menu / Map */
 #define BTN_SELECT (1U << 7) /* Quick Ping / Split-Screen Toggle / Mode */
+#define BTN_DASH   (1U << 8) /* Dedicated Dash / Sprint / Dodge Trigger */
 
 /* Transport-Agnostic Network Interface (LAN UDP, Bluetooth, WebSocket Relay) */
 typedef struct NetTransportVTable {

@@ -87,6 +87,20 @@
 
     <article class="build-card">
       <div class="build-header">
+        <span class="build-title">v6</span>
+        <a class="play-btn" href="builds/v6/index.html">Launch v6</a>
+      </div>
+      <div class="meta">2026-12-30 &middot; Village/Dungeon Redesign, Transparent 4bpp Assets, RAM/Controls Overhaul &amp; Audio Fix &middot; 484 KB WebAssembly</div>
+      <ul>
+        <li><strong>Crowded Sunlit Village &amp; Grand Fiery Dungeon:</strong> Frame 1 showcases 4 cottages, market plaza, fruit stall &amp; steaming soup cauldron, lush transparent <code>24&times;32</code> oak trees, glowing braziers, and calm warm sandstone Gym arena. Dungeon features <strong>one monumental carved limestone gate</strong>, <strong>74</strong> blazing braziers with circular firelight glow, <strong>578</strong> diggable tiles, and <strong>3 open + 12 buried chests</strong>.</li>
+        <li><strong>45.8% Smaller <code>.rpak</code> &amp; 14 MB Less RAM:</strong> Cross-asset frame dedupe cuts <code>assets_tier1.rpak</code> to <strong>120 KB</strong> (<code>2,807 &rarr; 1,089</code> blobs). Fixed double-allocated arenas (true <strong>350 KB</strong> Tier 1 block), cut WASM heap <code>16 MB &rarr; 2 MB</code>, dropped <code>g_rgba_fb</code> (<code>-300 KB</code> BSS) &amp; duplicate <code>zaid_asim.data</code> (<code>-212 KB</code> disk/RAM).</li>
+        <li><strong>Music Silence, Z-Axis &amp; Mob AI Fixed:</strong> Fixed <code>music_fade_target_q16</code> silence after zone exit, bidirectional stairs &amp; river bridge Z-axis, Mob AI (Slime/Scarab/Bat/Bone Guard/Stalkers) with calm 60 Hz cadence, and <strong>116 cycling villager dialogues</strong>.</li>
+        <li><strong>Modular Controls:</strong> Table-driven <code>InputActionMap</code>, direct <code>BTN_DASH</code> (zero JS <code>setTimeout</code> hack), remappable <code>window.RelicInput</code> / <code>KeyBind</code>, <code>SDL_GameController</code> + Web Gamepad API.</li>
+      </ul>
+    </article>
+
+    <article class="build-card">
+      <div class="build-header">
         <span class="build-title">v5</span>
         <a class="play-btn" href="builds/v5/index.html">Launch v5</a>
       </div>

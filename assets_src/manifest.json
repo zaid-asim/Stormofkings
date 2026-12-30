@@ -4,7 +4,7 @@
   "base_tile_px": 16,
   "pixel_format": "4BPP_INDEXED",
   "asset_count": 88,
-  "palette_count": 61,
+  "palette_count": 70,
   "palette_file": "assets_src/palettes/master_palettes.json",
   "assets": [
     {
@@ -64,7 +64,7 @@
       "anchor_x": 0,
       "anchor_y": 0,
       "frame_count": 1,
-      "default_palette": 28,
+      "default_palette": 29,
       "flags": 0
     },
     {
@@ -79,7 +79,7 @@
       "anchor_x": 0,
       "anchor_y": 0,
       "frame_count": 1,
-      "default_palette": 29,
+      "default_palette": 28,
       "flags": 0
     },
     {
@@ -109,7 +109,7 @@
       "anchor_x": 0,
       "anchor_y": 0,
       "frame_count": 1,
-      "default_palette": 35,
+      "default_palette": 32,
       "flags": 0
     },
     {
@@ -124,7 +124,7 @@
       "anchor_x": 0,
       "anchor_y": 0,
       "frame_count": 1,
-      "default_palette": 48,
+      "default_palette": 52,
       "flags": 0
     },
     {
@@ -139,7 +139,7 @@
       "anchor_x": 0,
       "anchor_y": 0,
       "frame_count": 1,
-      "default_palette": 49,
+      "default_palette": 53,
       "flags": 0
     },
     {
@@ -154,7 +154,7 @@
       "anchor_x": 0,
       "anchor_y": 0,
       "frame_count": 1,
-      "default_palette": 31,
+      "default_palette": 34,
       "flags": 0
     },
     {
@@ -169,7 +169,7 @@
       "anchor_x": 0,
       "anchor_y": 0,
       "frame_count": 1,
-      "default_palette": 32,
+      "default_palette": 33,
       "flags": 0
     },
     {
@@ -184,7 +184,7 @@
       "anchor_x": 0,
       "anchor_y": 0,
       "frame_count": 1,
-      "default_palette": 0,
+      "default_palette": 37,
       "flags": 0
     },
     {
@@ -199,7 +199,7 @@
       "anchor_x": 0,
       "anchor_y": 0,
       "frame_count": 1,
-      "default_palette": 0,
+      "default_palette": 39,
       "flags": 0
     },
     {
@@ -214,7 +214,7 @@
       "anchor_x": 0,
       "anchor_y": 0,
       "frame_count": 1,
-      "default_palette": 33,
+      "default_palette": 35,
       "flags": 0
     },
     {
@@ -229,7 +229,7 @@
       "anchor_x": 0,
       "anchor_y": 0,
       "frame_count": 1,
-      "default_palette": 34,
+      "default_palette": 36,
       "flags": 0
     },
     {
@@ -244,7 +244,7 @@
       "anchor_x": 0,
       "anchor_y": 0,
       "frame_count": 1,
-      "default_palette": 0,
+      "default_palette": 38,
       "flags": 0
     },
     {
@@ -259,7 +259,7 @@
       "anchor_x": 0,
       "anchor_y": 0,
       "frame_count": 1,
-      "default_palette": 53,
+      "default_palette": 31,
       "flags": 0
     },
     {
@@ -274,7 +274,7 @@
       "anchor_x": 0,
       "anchor_y": 0,
       "frame_count": 4,
-      "default_palette": 39,
+      "default_palette": 45,
       "flags": 1
     },
     {
@@ -289,7 +289,7 @@
       "anchor_x": 0,
       "anchor_y": 0,
       "frame_count": 4,
-      "default_palette": 7,
+      "default_palette": 43,
       "flags": 1
     },
     {
@@ -304,7 +304,7 @@
       "anchor_x": 0,
       "anchor_y": 0,
       "frame_count": 4,
-      "default_palette": 38,
+      "default_palette": 46,
       "flags": 0
     },
     {
@@ -319,7 +319,7 @@
       "anchor_x": 0,
       "anchor_y": 0,
       "frame_count": 2,
-      "default_palette": 0,
+      "default_palette": 44,
       "flags": 0
     },
     {
@@ -330,11 +330,11 @@
       "idx_file": "assets_src/tier1_16px/tile_pillar.idx",
       "png_file": "assets_src/tier1_16px/tile_pillar.png",
       "width_px": 16,
-      "height_px": 16,
-      "anchor_x": 0,
-      "anchor_y": 0,
+      "height_px": 24,
+      "anchor_x": 8,
+      "anchor_y": 22,
       "frame_count": 1,
-      "default_palette": 43,
+      "default_palette": 41,
       "flags": 2
     },
     {
@@ -344,12 +344,12 @@
       "fallback_id": 22,
       "idx_file": "assets_src/tier1_16px/tile_tree.idx",
       "png_file": "assets_src/tier1_16px/tile_tree.png",
-      "width_px": 16,
-      "height_px": 16,
-      "anchor_x": 0,
-      "anchor_y": 0,
+      "width_px": 24,
+      "height_px": 32,
+      "anchor_x": 12,
+      "anchor_y": 30,
       "frame_count": 1,
-      "default_palette": 36,
+      "default_palette": 40,
       "flags": 2
     },
     {
@@ -364,7 +364,7 @@
       "anchor_x": 0,
       "anchor_y": 0,
       "frame_count": 1,
-      "default_palette": 44,
+      "default_palette": 50,
       "flags": 0
     },
     {
@@ -379,7 +379,7 @@
       "anchor_x": 0,
       "anchor_y": 0,
       "frame_count": 1,
-      "default_palette": 45,
+      "default_palette": 51,
       "flags": 0
     },
     {
@@ -394,7 +394,7 @@
       "anchor_x": 0,
       "anchor_y": 0,
       "frame_count": 1,
-      "default_palette": 46,
+      "default_palette": 54,
       "flags": 0
     },
     {
@@ -409,7 +409,7 @@
       "anchor_x": 0,
       "anchor_y": 0,
       "frame_count": 3,
-      "default_palette": 47,
+      "default_palette": 55,
       "flags": 0
     },
     {
@@ -424,7 +424,7 @@
       "anchor_x": 0,
       "anchor_y": 0,
       "frame_count": 3,
-      "default_palette": 4,
+      "default_palette": 56,
       "flags": 0
     },
     {
@@ -439,7 +439,7 @@
       "anchor_x": 0,
       "anchor_y": 0,
       "frame_count": 3,
-      "default_palette": 4,
+      "default_palette": 57,
       "flags": 1
     },
     {
@@ -454,7 +454,7 @@
       "anchor_x": 0,
       "anchor_y": 0,
       "frame_count": 1,
-      "default_palette": 4,
+      "default_palette": 58,
       "flags": 0
     },
     {
@@ -469,7 +469,7 @@
       "anchor_x": 0,
       "anchor_y": 0,
       "frame_count": 1,
-      "default_palette": 41,
+      "default_palette": 48,
       "flags": 0
     },
     {
@@ -484,7 +484,7 @@
       "anchor_x": 0,
       "anchor_y": 0,
       "frame_count": 1,
-      "default_palette": 42,
+      "default_palette": 49,
       "flags": 0
     },
     {
@@ -499,7 +499,7 @@
       "anchor_x": 0,
       "anchor_y": 0,
       "frame_count": 1,
-      "default_palette": 4,
+      "default_palette": 59,
       "flags": 0
     },
     {
@@ -514,7 +514,7 @@
       "anchor_x": 0,
       "anchor_y": 0,
       "frame_count": 1,
-      "default_palette": 40,
+      "default_palette": 47,
       "flags": 0
     },
     {
@@ -529,7 +529,7 @@
       "anchor_x": 0,
       "anchor_y": 0,
       "frame_count": 2,
-      "default_palette": 37,
+      "default_palette": 42,
       "flags": 0
     },
     {
@@ -1099,7 +1099,7 @@
       "anchor_x": 12,
       "anchor_y": 30,
       "frame_count": 24,
-      "default_palette": 58,
+      "default_palette": 64,
       "flags": 0
     },
     {
@@ -1114,7 +1114,7 @@
       "anchor_x": 12,
       "anchor_y": 30,
       "frame_count": 24,
-      "default_palette": 59,
+      "default_palette": 65,
       "flags": 0
     },
     {
@@ -1129,7 +1129,7 @@
       "anchor_x": 12,
       "anchor_y": 30,
       "frame_count": 24,
-      "default_palette": 60,
+      "default_palette": 66,
       "flags": 0
     },
     {
@@ -1144,7 +1144,7 @@
       "anchor_x": 8,
       "anchor_y": 14,
       "frame_count": 12,
-      "default_palette": 54,
+      "default_palette": 60,
       "flags": 0
     },
     {
@@ -1159,7 +1159,7 @@
       "anchor_x": 8,
       "anchor_y": 14,
       "frame_count": 12,
-      "default_palette": 55,
+      "default_palette": 61,
       "flags": 0
     },
     {
@@ -1174,7 +1174,7 @@
       "anchor_x": 8,
       "anchor_y": 12,
       "frame_count": 12,
-      "default_palette": 56,
+      "default_palette": 62,
       "flags": 0
     },
     {
@@ -1189,7 +1189,7 @@
       "anchor_x": 8,
       "anchor_y": 15,
       "frame_count": 12,
-      "default_palette": 57,
+      "default_palette": 63,
       "flags": 0
     },
     {
@@ -1204,7 +1204,7 @@
       "anchor_x": 8,
       "anchor_y": 14,
       "frame_count": 8,
-      "default_palette": 50,
+      "default_palette": 67,
       "flags": 1
     },
     {
@@ -1219,7 +1219,7 @@
       "anchor_x": 8,
       "anchor_y": 14,
       "frame_count": 8,
-      "default_palette": 51,
+      "default_palette": 68,
       "flags": 1
     },
     {
@@ -1234,7 +1234,7 @@
       "anchor_x": 8,
       "anchor_y": 14,
       "frame_count": 8,
-      "default_palette": 52,
+      "default_palette": 69,
       "flags": 1
     },
     {

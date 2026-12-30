@@ -1,8 +1,14 @@
 CC        ?= gcc
 EMCC      ?= emcc
 PYTHON    ?= python3
-BUILD_VER ?= v4
+BUILD_VER ?= v6
 WASM_DIR  := builds/$(BUILD_VER)
+
+ifeq ($(filter v1 v2 v3 v4 v5,$(BUILD_VER)),)
+WASM_PRELOAD :=
+else
+WASM_PRELOAD := --preload-file $(WASM_DIR)/assets_tier1.rpak@assets_tier1.rpak
+endif
 
 C99_FLAGS := -std=c99 -Wall -Wextra -Werror -pedantic -Wconversion -Wshadow -O2
 INC_FLAGS := -Isrc -Isrc/core -Isrc/hal -Isrc/assets -Isrc/gfx -Isrc/audio -Isrc/persist -Isrc/input
@@ -62,10 +68,11 @@ wasm:
 	$(EMCC) -std=gnu99 -Wall -Wextra -Werror -Wconversion -Wshadow -O2 $(INC_FLAGS) -c src/hal/hal_wasm.c -o build/wasm/hal_wasm.o
 	$(EMCC) -O2 build/wasm/*.o \
 		-s WASM=1 \
-		-s EXPORTED_FUNCTIONS='["_main","_wasm_audio_pull","_wasm_set_players","_wasm_audio_init"]' \
+		-s EXPORTED_FUNCTIONS='["_main","_wasm_audio_pull","_wasm_set_players","_wasm_audio_init","_wasm_alloc_rpak","_wasm_start_game"]' \
 		-s ALLOW_MEMORY_GROWTH=0 \
-		-s INITIAL_MEMORY=16777216 \
-		--preload-file $(WASM_DIR)/assets_tier1.rpak@assets_tier1.rpak \
+		-s TOTAL_STACK=262144 \
+		-s INITIAL_MEMORY=2097152 \
+		$(WASM_PRELOAD) \
 		-o $(WASM_DIR)/zaid_asim.js
 
 pc:

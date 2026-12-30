@@ -312,6 +312,106 @@ static bool buf_append(ByteBuf *b, const uint8_t *src, size_t n) {
     return true;
 }
 
+/* ---------- Frame-Blob Deduplication Hash Table (FNV-1a + memcmp) ---------- */
+typedef struct {
+    uint32_t hash;
+    uint32_t rel_off; /* offset in payload.data where [u16 len, rle bytes] starts */
+    uint16_t rlen;
+    uint8_t  used;
+    uint8_t  pad;
+} BlobDedupEntry;
+
+typedef struct {
+    BlobDedupEntry *slots;
+    size_t          cap;
+    size_t          count;
+} BlobDedupTable;
+
+static uint32_t fnv1a_hash(const uint8_t *data, size_t len) {
+    uint32_t h = 2166136261U;
+    size_t i;
+    for (i = 0; i < len; ++i) {
+        h ^= (uint32_t)data[i];
+        h *= 16777619U;
+    }
+    return h;
+}
+
+static bool dedup_init(BlobDedupTable *t, size_t initial_cap) {
+    t->slots = (BlobDedupEntry *)calloc(initial_cap, sizeof(BlobDedupEntry));
+    if (!t->slots) return false;
+    t->cap = initial_cap;
+    t->count = 0U;
+    return true;
+}
+
+static void dedup_free(BlobDedupTable *t) {
+    free(t->slots);
+    t->slots = NULL;
+    t->cap = 0U;
+    t->count = 0U;
+}
+
+static bool dedup_grow(BlobDedupTable *t) {
+    size_t new_cap = t->cap * 2U;
+    BlobDedupEntry *nslots = (BlobDedupEntry *)calloc(new_cap, sizeof(BlobDedupEntry));
+    size_t i;
+    if (!nslots) return false;
+    for (i = 0; i < t->cap; ++i) {
+        if (t->slots[i].used) {
+            size_t idx = (size_t)t->slots[i].hash & (new_cap - 1U);
+            while (nslots[idx].used) {
+                idx = (idx + 1U) & (new_cap - 1U);
+            }
+            nslots[idx] = t->slots[i];
+        }
+    }
+    free(t->slots);
+    t->slots = nslots;
+    t->cap = new_cap;
+    return true;
+}
+
+static bool dedup_find(
+    const BlobDedupTable *t,
+    const ByteBuf *payload,
+    uint32_t hash,
+    const uint8_t *rle,
+    uint16_t rlen,
+    uint32_t *out_rel_off
+) {
+    size_t idx = (size_t)hash & (t->cap - 1U);
+    while (t->slots[idx].used) {
+        const BlobDedupEntry *e = &t->slots[idx];
+        if (e->hash == hash && e->rlen == rlen &&
+            e->rel_off + 2U + (uint32_t)rlen <= payload->len &&
+            memcmp(payload->data + e->rel_off + 2U, rle, (size_t)rlen) == 0) {
+            *out_rel_off = e->rel_off;
+            return true;
+        }
+        idx = (idx + 1U) & (t->cap - 1U);
+    }
+    return false;
+}
+
+static bool dedup_insert(BlobDedupTable *t, uint32_t hash, uint32_t rel_off, uint16_t rlen) {
+    size_t idx;
+    if ((t->count + 1U) * 2U > t->cap) {
+        if (!dedup_grow(t)) return false;
+    }
+    idx = (size_t)hash & (t->cap - 1U);
+    while (t->slots[idx].used) {
+        idx = (idx + 1U) & (t->cap - 1U);
+    }
+    t->slots[idx].hash = hash;
+    t->slots[idx].rel_off = rel_off;
+    t->slots[idx].rlen = rlen;
+    t->slots[idx].used = 1U;
+    t->slots[idx].pad = 0U;
+    ++t->count;
+    return true;
+}
+
 /* ---------- Emit src/assets/asset_ids.h ---------- */
 static bool write_asset_ids_h(const char *path, const AssetSpec *specs, uint16_t count, uint16_t pal_count) {
     FILE *f = fopen(path, "w");
@@ -432,6 +532,10 @@ int main(int argc, char **argv) {
     FILE *outf;
     size_t total_raw_bytes = 0;
     size_t total_frames = 0;
+    BlobDedupTable dedup = { NULL, 0U, 0U };
+    size_t unique_blobs = 0;
+    size_t dedup_hits = 0;
+    size_t dedup_saved_bytes = 0;
 
     for (a = 1; a < argc; ++a) {
         if (strcmp(argv[a], "--manifest") == 0 && a + 1 < argc) manifest_path = argv[++a];
@@ -488,6 +592,8 @@ int main(int argc, char **argv) {
 
     palette_offset = RPAK_HEADER_BYTES + (uint32_t)asset_count * RPAK_ENTRY_BYTES;
     payload_offset = palette_offset + (uint32_t)pal_count * 32U;
+
+    if (!dedup_init(&dedup, 2048U)) return 1;
 
     /* Encode all assets & frames into payload ByteBuf */
     for (i = 0; i < asset_count; ++i) {
@@ -578,12 +684,26 @@ int main(int argc, char **argv) {
                 return 1;
             }
 
-            frame_table_offsets[fidx] = payload_offset + (uint32_t)payload.len;
-            wr_u16_le(len_hdr, (uint16_t)rlen);
-            if (!buf_append(&payload, len_hdr, 2U) || !buf_append(&payload, rle, rlen)) {
-                free(idx);
-                free(frame_table_offsets);
-                return 1;
+            {
+                uint32_t h = fnv1a_hash(rle, rlen);
+                uint32_t existing_rel = 0U;
+                if (dedup_find(&dedup, &payload, h, rle, (uint16_t)rlen, &existing_rel)) {
+                    frame_table_offsets[fidx] = payload_offset + existing_rel;
+                    ++dedup_hits;
+                    dedup_saved_bytes += 2U + rlen;
+                } else {
+                    uint32_t rel_off = (uint32_t)payload.len;
+                    frame_table_offsets[fidx] = payload_offset + rel_off;
+                    wr_u16_le(len_hdr, (uint16_t)rlen);
+                    if (!buf_append(&payload, len_hdr, 2U) || !buf_append(&payload, rle, rlen) ||
+                        !dedup_insert(&dedup, h, rel_off, (uint16_t)rlen)) {
+                        free(idx);
+                        free(frame_table_offsets);
+                        dedup_free(&dedup);
+                        return 1;
+                    }
+                    ++unique_blobs;
+                }
             }
         }
 
@@ -660,6 +780,12 @@ int main(int argc, char **argv) {
 
     printf("Packed '%s': %u assets, %lu frames, %u palettes\n",
            out_rpak, (unsigned)asset_count, (unsigned long)total_frames, (unsigned)pal_count);
+    printf("Frame dedupe: %lu frame refs -> %lu unique blobs (%lu deduped, saved %lu B / %.2f KB)\n",
+           (unsigned long)total_frames,
+           (unsigned long)unique_blobs,
+           (unsigned long)dedup_hits,
+           (unsigned long)dedup_saved_bytes,
+           (double)dedup_saved_bytes / 1024.0);
     printf("Raw 4bpp payload: %lu B -> RLE4 payload: %lu B (%.1f%% ratio)\n",
            (unsigned long)total_raw_bytes,
            (unsigned long)payload.len,
@@ -668,6 +794,7 @@ int main(int argc, char **argv) {
            (unsigned long)(payload_offset + payload.len),
            (double)(payload_offset + payload.len) / 1024.0);
 
+    dedup_free(&dedup);
     free(dir_bytes);
     free(pal_bytes);
     free(payload.data);

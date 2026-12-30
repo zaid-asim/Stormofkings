@@ -136,3 +136,34 @@
 
 ### Next Phase (PAUSE FOR USER → HIGH TIER!)
 - User explicitly asked to switch to **High** tier when starting **main village map redesign & placement** (crowded market, fruits/stalls, real houses/trees/transparent props, single big dungeon gate, larger dungeon with fire & `2D_TopDown` FX, and recreating exact pack sprites in native 4bpp C99 format with smooth frame-gen animations).
+
+---
+
+## 7. Session 006 — High-Tier `builds/v6/` Progress Checkpoint (2026-12-30T11:27Z)
+
+**Git Base:** `0d8b54f` (cleanly merged remote `4f045c2` `builds/v5/` snapshot + verified local `04c3729` fixes).
+
+### Completed Subagents (Ready to Integrate & Build `builds/v6/`)
+1. **RAM, Arenas & Modular Controls Engineer (`fe551bbc409813894c01a8af2552acda`) — DONE & VERIFIED**
+   - `src/hal/hal.h` (+ `BTN_DASH (1U << 8)`), `src/input/mod_input.{h,c}` (`InputActionMap`, `18 B`, pure C99), `src/hal/hal_pc_sdl.c` (remappable `KeyBind` table + `BTN_SELECT` + `SDL_GameController` hotplug), `src/hal/hal_wasm.c`, `Makefile` (`BUILD_VER ?= v6`, `INITIAL_MEMORY=4194304` = `4 MB`, omits `--preload-file` for `v6+`), `builds/v6/index.html` (direct `BTN_DASH`, `window.RelicInput`, `localStorage` binds, single `fetch('./assets_tier1.rpak')`, `RelicBlitRGB565` from `HEAPU16`).
+   - **Verified Savings:** Tier 1 block strictly **`358,400 B` (`350 KB` exact)** (`session_arena` `45,296 B` headroom, `media_arena` `15,320 B` headroom), WASM heap **`-12 MB`**, `g_rgba_fb` **`-300 KB` BSS**, `zaid_asim.data` **`-212 KB` disk + `-212 KB` RAM**.
+2. **Village & Dungeon Map Architect (`64088ce908194b932655a60249176944`) — DONE & VERIFIED**
+   - Redesigned `assets_src/maps/{village,dungeon_f1,temple,gym}.json` + regenerated `src/core/world_maps.c` (`29,440 B` ROM cell data, strict C99 OK).
+   - Village (`64×64`, spawn `31,22`): 4 cottages framing Frame 1, market plaza, Soup Cauldron `(35,25)`, Bram's Forge, Lina's Tailor, Gym colonnade, river bridge, Temple plateau (`z=1`), `1,093` trees, `320` paths (`4.6×`), `147` flowers (`2.2×`), `52` torches, `148/148` NPC waypoints walkable, `2,214` reachable tiles.
+   - Dungeon (`48×48`, spawn `23,44`): **1 monumental wide archway gate** (`XX` at `23..24,46`, pillars `22/25,45`, braziers `21/26,45`), **`74` blazing braziers** (`2.4×`), **`578` diggable tiles** (obsidian `3.1×`), **`3` open + `12` buried chests**, `18` spawns (all 3 Stalkers + 15 Mobs), **`13/13` portals verified**.
+3. **Gameplay Flow & Rich VFX Engineer (`2bf938a5c3ef969d088ef7a68a09510e`) — DONE & VERIFIED**
+   - `src/core/mod_sim.c`: 116-line dialogue cycling (cursor in unused `Actor.combo_step_and_queued` on NPCs), dedicated `BTN_DASH` (Village/Dungeon dash, Gym dodge), portal partner fallback & `ZONE_VILLAGE` audio restore.
+   - `src/gfx/render_sw_4bpp.c`: Pass 1.5 **circular flickering firelight glow halos** (`dx*dx+dy*dy <= r*r`, zero square boxes!), **unified 32-px grand dungeon archway**, **market fruit baskets/awnings/hearth steam**, guaranteed base underlays on all 10 overlay props, **calm warm sandstone Gym arena floor**, exact `hair_0..11` alignment + `npc_get_def(it->index)` look fix, crisp `tool_pal[15]` specular sword arcs.
+   - `tests/test_runner.c`: added `test_dialogue_cycling()`, `test_btn_dash()`, `test_dungeon_roundtrip_and_audio_zone()` — linked & passed **`ALL UNIT TESTS PASSED`**.
+
+### Still Running (Last Step Before Build/Inspect/Push)
+- **Rpak Dedupe & v6 Asset Engineer (`54b23eda10fe3fe2531f20d6960bb7f4`)**: almost finished (polishing `hair_2` side locks off face, then running `tools/craft_v6_assets.py` + `tools/rpak_packer.c` dedupe → `builds/v6/assets_tier1.rpak` + `build/ingestion_audit/v6_sprites_and_tiles_audit.png`).
+
+### Exact Remaining Commands to Finish `builds/v6/` (If Interrupted)
+```sh
+make audit && make test && make san && make previews BUILD_VER=v6 && make wasm BUILD_VER=v6
+# Visually inspect build/previews/*.png and build/ingestion_audit/v6_sprites_and_tiles_audit.png
+# Copy previews into docs/media/{title,customize,village,split4}.png
+# Update root index.html to feature builds/v6/ at top
+# git add -A && git commit && git push origin main
+```

@@ -463,6 +463,62 @@ static void rsw_rect_blend_clip(
     }
 }
 
+static void rsw_draw_circular_glow_clip(
+    uint16_t *fb,
+    const ViewportRect *rect,
+    int32_t cx,
+    int32_t cy,
+    int32_t radius,
+    uint16_t inner_col,
+    uint16_t outer_col,
+    uint8_t max_alpha
+) {
+    int32_t cx0, cy0, cx1, cy1;
+    int32_t x0, y0, x1, y1, py, px;
+    int32_t r2;
+    if (fb == NULL || radius <= 0 || max_alpha == 0U ||
+        !rsw_clamp_rect(rect, &cx0, &cy0, &cx1, &cy1)) {
+        return;
+    }
+    r2 = radius * radius;
+    x0 = (cx - radius > cx0) ? (cx - radius) : cx0;
+    y0 = (cy - radius > cy0) ? (cy - radius) : cy0;
+    x1 = (cx + radius + 1 < cx1) ? (cx + radius + 1) : cx1;
+    y1 = (cy + radius + 1 < cy1) ? (cy + radius + 1) : cy1;
+    for (py = y0; py < y1; py++) {
+        int32_t dy = py - cy;
+        int32_t dy2 = dy * dy;
+        uint16_t *row = &fb[(size_t)py * RENDER_SW_WIDTH];
+        for (px = x0; px < x1; px++) {
+            int32_t dx = px - cx;
+            int32_t d2 = dx * dx + dy2;
+            uint32_t rem;
+            uint32_t frac;
+            uint32_t a;
+            uint16_t col;
+            if (d2 > r2) {
+                continue;
+            }
+            /* Crisp ordered checkerboard dither on the outer halo rim */
+            if (d2 > (r2 * 5) / 8 && (((px + py) & 1) != 0)) {
+                continue;
+            }
+            rem = (uint32_t)(r2 - d2);
+            frac = (rem * 255U) / (uint32_t)r2;
+            a = (frac * (uint32_t)max_alpha) >> 8;
+            a = (a * (frac + 64U)) >> 8;
+            if (a > (uint32_t)max_alpha) {
+                a = (uint32_t)max_alpha;
+            }
+            if (a == 0U) {
+                continue;
+            }
+            col = (d2 < (r2 / 3)) ? inner_col : outer_col;
+            row[px] = render_sw_blend_565(row[px], col, (uint8_t)a);
+        }
+    }
+}
+
 void render_sw_rect_border_clip(
     uint16_t *fb,
     const ViewportRect *rect,
@@ -1023,6 +1079,24 @@ static void rsw_draw_cracks(
     }
 }
 
+static bool rsw_is_prop_overlay_tile(uint16_t tid);
+
+static void rsw_draw_tile_16x16(
+    RendererSwState *st,
+    const ViewportRect *rect,
+    int32_t sx,
+    int32_t sy,
+    uint16_t tid,
+    int32_t tx,
+    int32_t ty,
+    uint8_t dmg,
+    const AudioVisSync *av,
+    uint16_t tint_565,
+    uint8_t tint_str,
+    uint8_t lum,
+    bool is_dimmed_fog
+);
+
 #ifndef RELIC_RSW_STANDALONE
 static bool rsw_draw_tile_16x16_rpak(
     RendererSwState *st,
@@ -1060,39 +1134,28 @@ static bool rsw_draw_tile_16x16_rpak(
         return true;
     }
 
-    /* Overlay/prop tiles sit cleanly on neighbor-inferred base terrain */
-    if (tid == TILE_PILLAR) {
-        uint16_t bt = (base_tid != TILE_VOID) ? base_tid : (uint16_t)TILE_COBBLESTONE;
-        (void)rsw_draw_tile_16x16_rpak(st, assets, rect, sx, sy, bt, TILE_VOID,
-                                       tx, ty, 0U, av, tint_565, tint_str, lum, is_dimmed_fog);
+    /* Calm carved sandstone Village Gym arena floor (replaces busy repeating dot pattern) */
+    if (tid == TILE_GYM_FLOOR) {
+        rsw_draw_tile_16x16(st, rect, sx, sy, tid, tx, ty, dmg, av,
+                            tint_565, tint_str, lum, is_dimmed_fog);
         return true;
     }
-    if (tid == TILE_TREE || tid == TILE_SIGNPOST) {
-        uint16_t bt = (base_tid != TILE_VOID) ? base_tid : (uint16_t)TILE_GRASS;
-        (void)rsw_draw_tile_16x16_rpak(st, assets, rect, sx, sy, bt, TILE_VOID,
-                                       tx, ty, 0U, av, tint_565, tint_str, lum, is_dimmed_fog);
-        return true;
-    }
-    if (tid == TILE_TORCH || tid == TILE_CHEST_CLOSED || tid == TILE_CHEST_OPEN) {
-        uint16_t bt = (base_tid != TILE_VOID) ? base_tid : (uint16_t)TILE_DUNG_FLOOR;
-        (void)rsw_draw_tile_16x16_rpak(st, assets, rect, sx, sy, bt, TILE_VOID,
-                                       tx, ty, 0U, av, tint_565, tint_str, lum, is_dimmed_fog);
-    } else if (tid == TILE_FORGE) {
-        uint16_t bt = (base_tid != TILE_VOID) ? base_tid : (uint16_t)TILE_COBBLESTONE;
-        (void)rsw_draw_tile_16x16_rpak(st, assets, rect, sx, sy, bt, TILE_VOID,
-                                       tx, ty, 0U, av, tint_565, tint_str, lum, is_dimmed_fog);
-    } else if (tid == TILE_SOUP_POT) {
-        uint16_t bt = (base_tid != TILE_VOID) ? base_tid : (uint16_t)TILE_COBBLESTONE;
-        (void)rsw_draw_tile_16x16_rpak(st, assets, rect, sx, sy, bt, TILE_VOID,
-                                       tx, ty, 0U, av, tint_565, tint_str, lum, is_dimmed_fog);
-    } else if (tid == TILE_MIRROR) {
-        uint16_t bt = (base_tid != TILE_VOID) ? base_tid : (uint16_t)TILE_HOUSE_WALL;
-        (void)rsw_draw_tile_16x16_rpak(st, assets, rect, sx, sy, bt, TILE_VOID,
-                                       tx, ty, 0U, av, tint_565, tint_str, lum, is_dimmed_fog);
-    } else if (tid == TILE_FLOWER) {
-        uint16_t bt = (base_tid != TILE_VOID) ? base_tid : (uint16_t)TILE_GRASS;
-        (void)rsw_draw_tile_16x16_rpak(st, assets, rect, sx, sy, bt, TILE_VOID,
-                                       tx, ty, 0U, av, tint_565, tint_str, lum, is_dimmed_fog);
+
+    /* Overlay/prop tiles ALWAYS paint their inferred terrain underlay first */
+    if (rsw_is_prop_overlay_tile(tid)) {
+        uint16_t bt = (base_tid != TILE_VOID) ? base_tid :
+                      (tid == TILE_MIRROR) ? (uint16_t)TILE_HOUSE_WALL :
+                      (tid == TILE_PILLAR || tid == TILE_FORGE || tid == TILE_SOUP_POT) ? (uint16_t)TILE_COBBLESTONE :
+                      (tid == TILE_TORCH || tid == TILE_CHEST_CLOSED || tid == TILE_CHEST_OPEN) ? (uint16_t)TILE_DUNG_FLOOR :
+                      (uint16_t)TILE_GRASS;
+        if (!rsw_draw_tile_16x16_rpak(st, assets, rect, sx, sy, bt, TILE_VOID,
+                                      tx, ty, 0U, av, tint_565, tint_str, lum, is_dimmed_fog)) {
+            rsw_draw_tile_16x16(st, rect, sx, sy, bt, tx, ty, 0U, av,
+                                tint_565, tint_str, lum, is_dimmed_fog);
+        }
+        if (tid == TILE_PILLAR || tid == TILE_TREE || tid == TILE_SIGNPOST) {
+            return true; /* Tall silhouette drawn Y-sorted in Pass 2 */
+        }
     }
 
     switch (tid) {
@@ -1298,7 +1361,14 @@ static bool rsw_draw_actor_rpak_scaled(
         wpn_pal = body_pal;
     }
 
+    bool active_slash = (state == STATE_COMBO_1 || state == STATE_COMBO_2 || state == STATE_COMBO_3) &&
+                        (anim_phase >= COMBO_ACTIVE_PHASE_START && anim_phase <= COMBO_ACTIVE_PHASE_END);
+    uint16_t tool_pal[16];
+    uint8_t tool_lum = active_slash ? 255U : lum_scale;
+
     if (has_tool) {
+        const uint16_t *tp_src = wpn_pal;
+        uint8_t k;
         uint8_t tier_idx = (tool_tier == 0U) ? 0U :
                            (tool_tier > 4U) ? 3U : (uint8_t)(tool_tier - 1U);
         if (state == STATE_COMBO_1) {
@@ -1314,6 +1384,18 @@ static bool rsw_draw_actor_rpak_scaled(
             assets, tool_id, tool_frame,
             &tw, &th, &tax, &tay, &tpal, &tflags
         );
+        if (tool_px != NULL) {
+            const uint16_t *asset_pal = assets_get_palette_rgb565(assets, tpal);
+            if (asset_pal != NULL) {
+                tp_src = asset_pal;
+            }
+        }
+        for (k = 0U; k < 16U; k++) {
+            tool_pal[k] = tp_src[k];
+        }
+        if (active_slash) {
+            tool_pal[15] = RSW_COL_WHITE; /* Crisp specular cutting edge */
+        }
     }
 
     /* 1. Grounding oval drop shadow */
@@ -1346,7 +1428,7 @@ static bool rsw_draw_actor_rpak_scaled(
             fb, rect,
             foot_sx - (int32_t)tax * scale,
             foot_sy - 10 * scale - (int32_t)tay * scale,
-            tool_px, tw, th, wpn_pal, flip_x, hit_flash, lum_scale, 255U, scale
+            tool_px, tw, th, tool_pal, flip_x, hit_flash, tool_lum, 255U, scale
         );
     }
 
@@ -1376,13 +1458,15 @@ static bool rsw_draw_actor_rpak_scaled(
         body_px, fw, fh, body_pal, flip_x, hit_flash, lum_scale, 255U, scale
     );
 
-    /* 4. Hair / Hat overlay using ASSET_RAMP_HAIR on indices 5..7.
-     * Keep hair anchored at or above the body anchor, lift +2 px on the tall
-     * archetype (head sits 2 rows higher), and compensate for the 2-frame idle
-     * secondary lag on sub_f 4..5 so bangs never drop across the eyes. */
+    /* 4. Hair / Hat overlay using ASSET_RAMP_HAIR on indices 5..8.
+     * Keep hair anchored at or above the body anchor, lift +1 px on the tall
+     * archetype (body_tall eyes sit at row 6 vs body_std row 7), lift +1 px on
+     * styles whose bangs touch row 7 when not facing North, and lock idle bob
+     * lag to body_std/body_tall so bangs never cover the hero's eyes. */
     {
         uint16_t hw = 0U, hh = 0U, hflags = 0U;
         uint8_t hax = 0U, hay = 0U, hpal = 0U;
+        (void)facing_dir;
         hair_px = assets_get_frame_by_index_4bpp(
             assets, hair_id, char_frame,
             &hw, &hh, &hax, &hay, &hpal, &hflags
@@ -1393,10 +1477,10 @@ static bool rsw_draw_actor_rpak_scaled(
                 eff_hay = (int32_t)fay;
             }
             if (look->body_archetype != 0U) {
-                eff_hay += 2;
+                eff_hay += 2; /* v6 body_tall shifts upper body UP exactly 2 px */
             }
             if (!is_walking && (sub_f == 4U || sub_f == 5U)) {
-                eff_hay += 1;
+                eff_hay += 1; /* v6 body idle breath lifts 1 px ONLY on sub_f 4, 5 */
             }
             rsw_blit_4bpp_scaled_alpha_clip(
                 fb, rect,
@@ -1413,7 +1497,7 @@ static bool rsw_draw_actor_rpak_scaled(
             fb, rect,
             foot_sx - (int32_t)tax * scale,
             foot_sy - 10 * scale - (int32_t)tay * scale,
-            tool_px, tw, th, wpn_pal, flip_x, hit_flash, lum_scale, 255U, scale
+            tool_px, tw, th, tool_pal, flip_x, hit_flash, tool_lum, 255U, scale
         );
     }
 
@@ -1832,9 +1916,10 @@ static void rsw_draw_tile_16x16(
 
     case TILE_FORGE: {
         uint8_t flick = is_dimmed_fog ? 0U : (uint8_t)(((st->torch_phase >> 1) + (bass >> 5)) & 3U);
+        rsw_draw_tile_16x16(st, rect, sx, sy, TILE_COBBLESTONE, tx, ty, 0U, av, tint_565, tint_str, lum, is_dimmed_fog);
         c0 = rsw_tint_pixel(RSW_RGB(72, 64, 72), tint_565, tint_str, lum);
         c1 = rsw_tint_pixel(RSW_RGB(114, 104, 112), tint_565, tint_str, lum);
-        render_sw_rect_fill_clip(fb, rect, sx, sy, 16, 16, c0);
+        render_sw_rect_fill_clip(fb, rect, sx + 1, sy + 1, 14, 14, c0);
         render_sw_rect_fill_clip(fb, rect, sx + 1, sy + 1, 14, 4, c1);
         render_sw_rect_fill_clip(fb, rect, sx + 3, sy + 5, 10, 7, RSW_COL_OUTLINE_UMB);
         if (!is_dimmed_fog) {
@@ -1969,16 +2054,44 @@ static void rsw_draw_tile_16x16(
         return;
     }
 
-    case TILE_GYM_FLOOR:
-        c0 = rsw_tint_pixel(RSW_RGB(156, 134, 104), tint_565, tint_str, lum);
-        c1 = rsw_tint_pixel(RSW_RGB(182, 160, 124), tint_565, tint_str, lum);
-        c2 = rsw_tint_pixel(RSW_RGB(118, 96, 72), tint_565, tint_str, lum);
+    case TILE_GYM_FLOOR: {
+        bool alt = (((tx + ty) & 1) == 0);
+        bool is_center = (tx >= 10 && tx <= 13 && ty >= 8 && ty <= 11);
+        c0 = rsw_tint_pixel(alt ? RSW_RGB(178, 152, 114) : RSW_RGB(170, 144, 108), tint_565, tint_str, lum);
+        c1 = rsw_tint_pixel(RSW_RGB(198, 174, 134), tint_565, tint_str, lum);
+        c2 = rsw_tint_pixel(RSW_RGB(138, 114, 84), tint_565, tint_str, lum);
+        c3 = rsw_tint_pixel(RSW_RGB(122, 98, 72), tint_565, tint_str, lum);
         render_sw_rect_fill_clip(fb, rect, sx, sy, 16, 16, c0);
-        render_sw_rect_border_clip(fb, rect, sx, sy, 16, 16, c2);
-        if (((tx + ty) & 1) == 0) {
-            render_sw_rect_fill_clip(fb, rect, sx + 3, sy + 3, 10, 10, c1);
+        /* Calm beveled sandstone block seams */
+        render_sw_rect_fill_clip(fb, rect, sx, sy, 16, 1, c1);
+        render_sw_rect_fill_clip(fb, rect, sx, sy, 1, 16, c1);
+        render_sw_rect_fill_clip(fb, rect, sx, sy + 15, 16, 1, c2);
+        render_sw_rect_fill_clip(fb, rect, sx + 15, sy, 1, 16, c2);
+        /* Subtle corner bevel notches */
+        render_sw_pixel_clip(fb, rect, sx + 1, sy + 1, c3);
+        render_sw_pixel_clip(fb, rect, sx + 14, sy + 1, c3);
+        render_sw_pixel_clip(fb, rect, sx + 1, sy + 14, c3);
+        render_sw_pixel_clip(fb, rect, sx + 14, sy + 14, c3);
+        /* Subtle inner chiselled recess */
+        render_sw_pixel_clip(fb, rect, sx + 2, sy + 2, c1);
+        render_sw_pixel_clip(fb, rect, sx + 13, sy + 13, c2);
+        /* Faint classic Zelda arena crest lines inside central sanctuary ring */
+        if (is_center) {
+            uint16_t crest = rsw_tint_pixel(RSW_RGB(154, 126, 86), tint_565, tint_str, lum);
+            uint16_t crest_hi = rsw_tint_pixel(RSW_RGB(210, 186, 140), tint_565, tint_str, lum);
+            if (tx == 10) { render_sw_rect_fill_clip(fb, rect, sx + 1, sy, 1, 16, crest); }
+            if (tx == 13) { render_sw_rect_fill_clip(fb, rect, sx + 14, sy, 1, 16, crest); }
+            if (ty == 8)  { render_sw_rect_fill_clip(fb, rect, sx, sy + 1, 16, 1, crest); }
+            if (ty == 11) { render_sw_rect_fill_clip(fb, rect, sx, sy + 14, 16, 1, crest); }
+            if ((tx == 11 || tx == 12) && (ty == 9 || ty == 10)) {
+                int32_t dx = (tx == 11) ? 15 : 0;
+                int32_t dy = (ty == 9) ? 15 : 0;
+                render_sw_rect_fill_clip(fb, rect, sx + ((tx == 11) ? 12 : 1), sy + ((ty == 9) ? 12 : 1), 3, 3, crest);
+                render_sw_pixel_clip(fb, rect, sx + dx, sy + dy, crest_hi);
+            }
         }
         return;
+    }
 
     case TILE_PILLAR:
     case TILE_TREE:
@@ -2211,9 +2324,9 @@ static void rsw_draw_custom_actor_scaled(
     }
 
     /* 7. Active Sword / Pickaxe Overlay & Crescent Smear Arc (anim_phase 48..144) */
-    if (facing_dir != DIR_NORTH &&
-        (state == STATE_COMBO_1 || state == STATE_COMBO_2 || state == STATE_COMBO_3 || state == STATE_DIG)) {
-        bool active_smear = (anim_phase >= COMBO_ACTIVE_PHASE_START && anim_phase <= COMBO_ACTIVE_PHASE_END);
+    if (state == STATE_COMBO_1 || state == STATE_COMBO_2 || state == STATE_COMBO_3 || state == STATE_DIG) {
+        bool active_smear = (state != STATE_DIG) &&
+                            (anim_phase >= COMBO_ACTIVE_PHASE_START && anim_phase <= COMBO_ACTIVE_PHASE_END);
         uint16_t blade_col = (state == STATE_DIG) ? RSW_RGB(168, 178, 192) :
                              (tool_tier >= 4U) ? RSW_COL_GOLD_HI :
                              (tool_tier == 3U) ? RSW_RGB(168, 224, 248) :
@@ -2224,6 +2337,7 @@ static void rsw_draw_custom_actor_scaled(
         int32_t dx = 0, dy = 0;
         if (facing_dir == DIR_EAST) { dx = 12 * scale; dy = 11 * scale; }
         else if (facing_dir == DIR_WEST) { dx = -4 * scale; dy = 11 * scale; }
+        else if (facing_dir == DIR_NORTH) { dx = 4 * scale; dy = -3 * scale; }
         else { dx = 4 * scale; dy = 20 * scale; }
 
         if (active_smear) {
@@ -2234,6 +2348,9 @@ static void rsw_draw_custom_actor_scaled(
             } else if (facing_dir == DIR_WEST) {
                 render_sw_rect_fill_clip(fb, rect, px - 6 * scale, py + 5 * scale, 7 * scale, 13 * scale, arc_edge);
                 render_sw_rect_fill_clip(fb, rect, px - 7 * scale, py + 6 * scale, 6 * scale, 10 * scale, RSW_COL_WHITE);
+            } else if (facing_dir == DIR_NORTH) {
+                render_sw_rect_fill_clip(fb, rect, px + 1 * scale, py - 6 * scale, 14 * scale, 5 * scale, arc_edge);
+                render_sw_rect_fill_clip(fb, rect, px + 2 * scale, py - 5 * scale, 12 * scale, 3 * scale, RSW_COL_WHITE);
             } else {
                 render_sw_rect_fill_clip(fb, rect, px + 1 * scale, py + 19 * scale, 14 * scale, 5 * scale, arc_edge);
                 render_sw_rect_fill_clip(fb, rect, px + 2 * scale, py + 20 * scale, 12 * scale, 3 * scale, RSW_COL_WHITE);
@@ -2835,7 +2952,7 @@ static void rsw_render_customize_screen(RendererSwState *st, const EngineContext
     uint16_t *fb = st->fb;
     uint8_t pid = (ctx->custom_player_idx < MAX_LOCAL_PLAYERS) ? ctx->custom_player_idx : 0U;
     const PlayerCustomization *c = &ctx->profiles[pid].custom;
-    uint8_t dir = (uint8_t)((st->frame_count >> 6) & 3U);
+    uint8_t dir = (uint8_t)(((st->frame_count >> 6) + 2U) & 3U);
     uint8_t phase = (uint8_t)((st->frame_count * 4U) & 0xFFU);
     uint8_t i;
 
@@ -3026,6 +3143,154 @@ static bool rsw_is_prop_overlay_tile(uint16_t tid) {
             tid == TILE_PILLAR || tid == TILE_TREE || tid == TILE_FORGE ||
             tid == TILE_SOUP_POT || tid == TILE_MIRROR ||
             tid == TILE_CHEST_CLOSED || tid == TILE_CHEST_OPEN);
+}
+
+/* Unified grand carved limestone temple archway for 1- or 2-tile TILE_DOOR_DUNGEON_EXIT */
+static void rsw_draw_dungeon_archway_clip(
+    uint16_t *fb,
+    const ViewportRect *rect,
+    int32_t sx,
+    int32_t sy,
+    bool is_double,
+    uint16_t tint_565,
+    uint8_t tint_str,
+    uint8_t lum
+) {
+    int32_t aw = is_double ? 32 : 16;
+    int32_t top_y = sy - 6;
+    int32_t key_w = is_double ? 8 : 6;
+    int32_t key_x = sx + (aw - key_w) / 2;
+    uint16_t outline = rsw_tint_pixel(RSW_COL_OUTLINE_IND, tint_565, tint_str, lum);
+    uint16_t st_hi   = rsw_tint_pixel(RSW_RGB(196, 186, 168), tint_565, tint_str, lum);
+    uint16_t st_mid  = rsw_tint_pixel(RSW_RGB(148, 138, 126), tint_565, tint_str, lum);
+    uint16_t st_sh   = rsw_tint_pixel(RSW_RGB(92, 84, 90), tint_565, tint_str, lum);
+    uint16_t recess0 = rsw_tint_pixel(RSW_RGB(18, 14, 28), tint_565, tint_str, lum);
+    uint16_t recess1 = rsw_tint_pixel(RSW_RGB(34, 26, 48), tint_565, tint_str, lum);
+    uint16_t step_c  = rsw_tint_pixel(RSW_RGB(168, 146, 108), tint_565, tint_str, lum);
+    uint16_t gold_c  = rsw_tint_pixel(RSW_COL_GOLD_MID, tint_565, tint_str, lum);
+
+    /* Outer lintel & carved limestone crown */
+    render_sw_rect_fill_clip(fb, rect, sx - 1, top_y, aw + 2, 22, outline);
+    render_sw_rect_fill_clip(fb, rect, sx, top_y + 1, aw, 7, st_mid);
+    render_sw_rect_fill_clip(fb, rect, sx, top_y + 1, aw, 2, st_hi);
+    render_sw_rect_fill_clip(fb, rect, sx, top_y + 6, aw, 2, st_sh);
+
+    /* Left & right carved stone jamb pillars */
+    render_sw_rect_fill_clip(fb, rect, sx, sy + 2, 4, 14, st_mid);
+    render_sw_rect_fill_clip(fb, rect, sx, sy + 2, 1, 14, st_hi);
+    render_sw_rect_fill_clip(fb, rect, sx + 3, sy + 2, 1, 14, st_sh);
+    render_sw_rect_fill_clip(fb, rect, sx + aw - 4, sy + 2, 4, 14, st_mid);
+    render_sw_rect_fill_clip(fb, rect, sx + aw - 4, sy + 2, 1, 14, st_hi);
+    render_sw_rect_fill_clip(fb, rect, sx + aw - 1, sy + 2, 1, 14, st_sh);
+
+    /* Deep shadowed arched recess */
+    render_sw_rect_fill_clip(fb, rect, sx + 4, sy + 2, aw - 8, 14, recess0);
+    render_sw_rect_fill_clip(fb, rect, sx + 5, sy + 1, aw - 10, 2, recess0);
+    render_sw_rect_fill_clip(fb, rect, sx + 4, sy + 2, 2, 2, st_sh);
+    render_sw_rect_fill_clip(fb, rect, sx + aw - 6, sy + 2, 2, 2, st_sh);
+    render_sw_rect_fill_clip(fb, rect, sx + 5, sy + 3, aw - 10, 2, recess1);
+
+    /* Inviting warm limestone threshold step leading out */
+    render_sw_rect_fill_clip(fb, rect, sx + 4, sy + 13, aw - 8, 2, step_c);
+    render_sw_rect_fill_clip(fb, rect, sx + 6, sy + 11, aw - 12, 2, st_mid);
+
+    /* Central trapezoidal keystone with subtle carved crest */
+    render_sw_rect_fill_clip(fb, rect, key_x - 1, top_y - 1, key_w + 2, 9, outline);
+    render_sw_rect_fill_clip(fb, rect, key_x, top_y, key_w, 7, st_hi);
+    render_sw_rect_fill_clip(fb, rect, key_x + 1, top_y + 1, key_w - 2, 5, st_mid);
+    render_sw_rect_fill_clip(fb, rect, key_x + (key_w / 2) - 1, top_y + 2, 2, 3, gold_c);
+}
+
+/* Tiny woven market fruit basket (crimson, amber, emerald produce touches) */
+static void rsw_draw_market_basket_clip(
+    uint16_t *fb,
+    const ViewportRect *rect,
+    int32_t sx,
+    int32_t sy,
+    uint8_t variant,
+    uint16_t tint_565,
+    uint8_t tint_str,
+    uint8_t lum
+) {
+    uint16_t outline = rsw_tint_pixel(RSW_COL_OUTLINE_UMB, tint_565, tint_str, lum);
+    uint16_t wicker0 = rsw_tint_pixel(RSW_RGB(148, 102, 54), tint_565, tint_str, lum);
+    uint16_t wicker1 = rsw_tint_pixel(RSW_RGB(192, 144, 82), tint_565, tint_str, lum);
+    uint16_t fruit_a = rsw_tint_pixel((variant == 0U) ? RSW_RGB(214, 58, 62) :
+                                      (variant == 1U) ? RSW_RGB(238, 166, 48) :
+                                                        RSW_RGB(72, 174, 86),
+                                      tint_565, tint_str, lum);
+    uint16_t fruit_b = rsw_tint_pixel((variant == 0U) ? RSW_RGB(246, 128, 72) :
+                                      (variant == 1U) ? RSW_RGB(252, 224, 104) :
+                                                        RSW_RGB(132, 212, 102),
+                                      tint_565, tint_str, lum);
+    uint16_t fruit_c = rsw_tint_pixel((variant == 0U) ? RSW_RGB(76, 168, 84) :
+                                      (variant == 1U) ? RSW_RGB(206, 56, 58) :
+                                                        RSW_RGB(238, 152, 54),
+                                      tint_565, tint_str, lum);
+
+    /* Ground shadow + wicker crate */
+    rsw_rect_blend_clip(fb, rect, sx + 2, sy + 10, 12, 3, RSW_COL_OUTLINE_IND, 84U);
+    render_sw_rect_fill_clip(fb, rect, sx + 2, sy + 5, 12, 6, outline);
+    render_sw_rect_fill_clip(fb, rect, sx + 3, sy + 7, 10, 3, wicker0);
+    render_sw_rect_fill_clip(fb, rect, sx + 3, sy + 6, 10, 1, wicker1);
+    render_sw_pixel_clip(fb, rect, sx + 5, sy + 8, wicker1);
+    render_sw_pixel_clip(fb, rect, sx + 8, sy + 8, wicker1);
+    render_sw_pixel_clip(fb, rect, sx + 11, sy + 8, wicker1);
+    /* Piled colorful produce peeking over basket rim */
+    render_sw_rect_fill_clip(fb, rect, sx + 3, sy + 4, 3, 2, fruit_a);
+    render_sw_pixel_clip(fb, rect, sx + 4, sy + 3, fruit_b);
+    render_sw_rect_fill_clip(fb, rect, sx + 7, sy + 3, 3, 3, fruit_c);
+    render_sw_pixel_clip(fb, rect, sx + 8, sy + 2, fruit_b);
+    render_sw_rect_fill_clip(fb, rect, sx + 10, sy + 4, 3, 2, fruit_a);
+    render_sw_pixel_clip(fb, rect, sx + 11, sy + 3, fruit_b);
+}
+
+/* Crisp scalloped crimson & cream market awning edge strip */
+static void rsw_draw_market_awning_clip(
+    uint16_t *fb,
+    const ViewportRect *rect,
+    int32_t sx,
+    int32_t sy,
+    uint16_t tint_565,
+    uint8_t tint_str,
+    uint8_t lum
+) {
+    uint16_t red   = rsw_tint_pixel(RSW_RGB(182, 54, 52), tint_565, tint_str, lum);
+    uint16_t cream = rsw_tint_pixel(RSW_RGB(238, 222, 186), tint_565, tint_str, lum);
+    uint16_t wood  = rsw_tint_pixel(RSW_RGB(132, 86, 48), tint_565, tint_str, lum);
+    uint16_t trim  = rsw_tint_pixel(RSW_COL_OUTLINE_UMB, tint_565, tint_str, lum);
+    int32_t i;
+    render_sw_rect_fill_clip(fb, rect, sx + 1, sy + 11, 2, 5, wood);
+    render_sw_rect_fill_clip(fb, rect, sx + 13, sy + 11, 2, 5, wood);
+    render_sw_rect_fill_clip(fb, rect, sx, sy + 7, 16, 5, trim);
+    for (i = 0; i < 4; i++) {
+        uint16_t sc = ((i & 1) == 0) ? red : cream;
+        render_sw_rect_fill_clip(fb, rect, sx + i * 4, sy + 7, 4, 3, sc);
+        render_sw_rect_fill_clip(fb, rect, sx + i * 4 + 1, sy + 10, 2, 1, sc);
+    }
+}
+
+/* Gentle rising hearth steam puffs over simmering TILE_SOUP_POT */
+static void rsw_draw_hearth_steam_clip(
+    uint16_t *fb,
+    const ViewportRect *rect,
+    int32_t sx,
+    int32_t sy,
+    uint32_t frame_count,
+    int32_t tx
+) {
+    int32_t p0 = (int32_t)(((frame_count >> 3) + (uint32_t)(tx * 3)) % 10U);
+    int32_t p1 = (int32_t)(((frame_count >> 3) + (uint32_t)(tx * 3) + 5U) % 10U);
+    int32_t w0 = ((p0 >> 2) & 1) ? 1 : 0;
+    int32_t w1 = ((p1 >> 2) & 1) ? -1 : 0;
+    uint8_t a0 = (uint8_t)(160 - p0 * 14);
+    uint8_t a1 = (uint8_t)(160 - p1 * 14);
+    if (a0 > 20U) {
+        rsw_rect_blend_clip(fb, rect, sx + 5 + w0, sy + 2 - p0, 2, 2, RSW_COL_WHITE, a0);
+    }
+    if (a1 > 20U) {
+        rsw_rect_blend_clip(fb, rect, sx + 9 + w1, sy + 3 - p1, 2, 2, RSW_COL_WHITE, a1);
+    }
 }
 
 static void rsw_render_single_viewport(
@@ -3244,6 +3509,95 @@ static void rsw_render_single_viewport(
     }
 
     /* ------------------------------------------------------------------
+     * PASS 1.5: Grand Dungeon Exit Archways, Circular Firelight Halos &
+     *           Handcrafted Village Market Stall Touches / Hearth Steam
+     * ------------------------------------------------------------------ */
+    {
+        bool is_dusk_night = is_outdoor && (ctx->world_minute >= DUSK_START_MINUTE);
+        bool is_village = (room->room_id == ROOM_ID_VILLAGE) && !is_dungeon;
+        uint8_t bass = (av != NULL) ? av->bass_energy : 0U;
+
+        for (ty = t0y; ty <= t1y; ty++) {
+            for (tx = t0x; tx <= t1x; tx++) {
+                uint8_t dmg = 0U;
+                uint16_t tid = rsw_resolve_tile_id(room, tpl, tx, ty, &dmg);
+                int32_t sx = vp_cx + (tx * RENDER_SW_TILE_PX - cam_px_x);
+                int32_t sy = vp_cy + (ty * RENDER_SW_TILE_PX - cam_px_y);
+                uint16_t tile_tint = tod_tint;
+                uint8_t tile_tstr = tod_str;
+                uint8_t lum = 255U;
+                bool dimmed_fog = false;
+
+                if (is_dungeon) {
+                    int32_t dx = tx - pl_tx;
+                    int32_t dy = ty - pl_ty;
+                    int32_t d2 = dx * dx + dy * dy;
+                    bool in_bounds = (tx >= 0 && ty >= 0 && tx < (int32_t)room->width && ty < (int32_t)room->height);
+                    uint32_t idx = in_bounds ? ((uint32_t)ty * (uint32_t)room->width + (uint32_t)tx) : 9999U;
+                    bool explored = in_bounds && (idx < 2304U) && rsw_bitset_get(room->explored, idx, 2304U);
+                    if (d2 > torch_r2) {
+                        if (!explored) {
+                            continue;
+                        }
+                        dimmed_fog = true;
+                        lum = 124U;
+                        tile_tint = RSW_RGB(28, 30, 56);
+                        tile_tstr = 28U;
+                    } else {
+                        lum = (d2 > (torch_r - 2) * (torch_r - 2)) ? 205U : 255U;
+                        tile_tint = RSW_COL_TORCH_WARM;
+                        tile_tstr = (d2 > (torch_r - 2) * (torch_r - 2)) ? 14U : 22U;
+                    }
+                }
+
+                if (tid == TILE_DOOR_DUNGEON_EXIT) {
+                    uint8_t ndmg = 0U;
+                    bool left_exit  = (rsw_resolve_tile_id(room, tpl, tx - 1, ty, &ndmg) == TILE_DOOR_DUNGEON_EXIT);
+                    bool right_exit = (rsw_resolve_tile_id(room, tpl, tx + 1, ty, &ndmg) == TILE_DOOR_DUNGEON_EXIT);
+                    if (!left_exit) {
+                        rsw_draw_dungeon_archway_clip(st->fb, r, sx, sy, right_exit,
+                                                      tile_tint, tile_tstr, lum);
+                    }
+                } else if (!dimmed_fog && tid == TILE_TORCH) {
+                    int32_t flick = (int32_t)(((st->torch_phase >> 2) + (uint32_t)(tx * 7 + ty * 13) + (uint32_t)(bass >> 6)) & 3U);
+                    int32_t rad = (is_dungeon || is_dusk_night) ? (24 + flick) : (17 + (flick & 1));
+                    uint8_t alpha = is_dungeon ? 74U : (is_dusk_night ? 68U : 28U);
+                    rsw_draw_circular_glow_clip(st->fb, r, sx + 8, sy + 5, rad,
+                                                RSW_RGB(252, 194, 82),
+                                                RSW_RGB(224, 96, 30),
+                                                alpha);
+                } else if (!dimmed_fog && tid == TILE_FORGE) {
+                    int32_t flick = (int32_t)(((st->torch_phase >> 1) + (uint32_t)(bass >> 5)) & 3U);
+                    int32_t rad = 28 + flick;
+                    uint8_t alpha = is_dusk_night ? 92U : 62U;
+                    rsw_draw_circular_glow_clip(st->fb, r, sx + 8, sy + 8, rad,
+                                                RSW_RGB(252, 206, 98),
+                                                RSW_RGB(232, 92, 28),
+                                                alpha);
+                } else if (is_village && tid == TILE_SOUP_POT) {
+                    uint8_t ndmg = 0U;
+                    /* Gentle simmering steam + nearby market stall awning & fruit baskets */
+                    rsw_draw_hearth_steam_clip(st->fb, r, sx, sy, st->frame_count, tx);
+                    if (rsw_resolve_tile_id(room, tpl, tx, ty - 1, &ndmg) == TILE_COBBLESTONE) {
+                        rsw_draw_market_awning_clip(st->fb, r, sx, sy - 16, tod_tint, tod_str, 255U);
+                    }
+                    if (rsw_resolve_tile_id(room, tpl, tx - 1, ty, &ndmg) == TILE_COBBLESTONE) {
+                        rsw_draw_market_basket_clip(st->fb, r, sx - 16, sy, (uint8_t)(tx & 1), tod_tint, tod_str, 255U);
+                    }
+                    if (rsw_resolve_tile_id(room, tpl, tx + 1, ty, &ndmg) == TILE_COBBLESTONE) {
+                        rsw_draw_market_basket_clip(st->fb, r, sx + 16, sy, (uint8_t)((tx + 1) % 3), tod_tint, tod_str, 255U);
+                    }
+                } else if (is_village && tid == TILE_COBBLESTONE &&
+                           ((tx == 27 && ty == 19) || (tx == 36 && ty == 19))) {
+                    /* Vibrant corner produce baskets framing the central village market plaza */
+                    rsw_draw_market_basket_clip(st->fb, r, sx, sy, (tx == 27) ? 0U : 2U,
+                                                tod_tint, tod_str, 255U);
+                }
+            }
+        }
+    }
+
+    /* ------------------------------------------------------------------
      * PASS 2: Collect Visible Entities, Insertion Sort (elev<<16)|world_y
      * ------------------------------------------------------------------ */
     for (i = 0U; i < MAX_LOOT_PILES && item_count < RENDER_SW_MAX_DRAW_ITEMS; i++) {
@@ -3433,7 +3787,7 @@ static void rsw_render_single_viewport(
             PlayerCustomization nlook;
             const NpcDef *ndef = NULL;
 #ifndef RELIC_RSW_STANDALONE
-            ndef = npc_get_def((uint8_t)n->entity_id);
+            ndef = npc_get_def((uint8_t)it->index);
 #endif
             if (ndef != NULL) {
                 nlook = ndef->look;

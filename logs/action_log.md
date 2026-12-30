@@ -336,3 +336,11 @@ All timestamps are UTC. Secrets, tokens, credentials, and raw private chain-of-t
 
 ### Files Modified
 - `src/audio/mod_audio.c`, `src/core/mod_sim.c`, `src/core/npc_data.c`, `src/gfx/render_sw_4bpp.c`, `tests/test_runner.c`, `logs/HANDOFF_STATE.md`, `logs/action_log.md`
+
+---
+
+## Session 005 — 2026-12-30T11:36Z (`builds/v6/` Published — `484 KB` Total, `2 MB` WASM Heap, `119.50 KB` `.rpak`)
+
+### Summary
+- Merged remote `4f045c2` + local `04c3729` cleanly (`0d8b54f`), ran 4 parallel High-tier subagents, fixed hair alignment (`eff_hay` `body_tall +2`, idle lift `sub_f 4,5`), grounded market awning with wood posts, offset Customize preview to open facing South (`DIR_SOUTH`), cut WASM `TOTAL_STACK=262144` / `INITIAL_MEMORY=2097152` (`2 MB`), updated `docs/media/*.png` and root `index.html`, verified `make audit && make test && make san && make previews && make wasm BUILD_VER=v6`.
+- Key numbers: `builds/v6/` = **`484 KB`** (vs `812 KB` `v4` / `820 KB` `v5`), `assets_tier1.rpak` = **`119.50 KB`** (`2,807 -> 1,089` unique blobs, `-115.33 KB`), Tier 1 block = **`358,400 B` exact**, `g_rgba_fb` `-300 KB` BSS, `zaid_asim.data` `-212 KB` disk/RAM.

@@ -42,5 +42,7 @@ extern const NpcDef g_npc_defs[MAX_TOTAL_NPCS];
 
 const NpcDef *npc_get_def(uint8_t npc_id);
 const ScheduleEntry *npc_eval_schedule(uint8_t npc_id, uint16_t world_minute);
+uint8_t npc_get_dialogue_count(uint8_t npc_id);
+const char *npc_get_dialogue_line(uint8_t npc_id, uint8_t line_idx);
 
 #endif /* RELIC_NPC_DATA_H */

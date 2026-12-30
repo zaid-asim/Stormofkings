@@ -560,6 +560,337 @@ static int test_mob_ai_and_anim_cadence(void) {
     return 0;
 }
 
+static int test_dialogue_cycling(void) {
+    size_t total = ARENA_TOTAL_TIER1_BYTES + sizeof(EngineContext) + sizeof(RendererSwState) +
+                   sizeof(AssetManager) + audio_state_size() + 64U;
+    uint8_t *block = (uint8_t *)calloc(1U, total);
+    uint8_t *ptr;
+    EngineContext *ctx;
+    void *rmem;
+    AssetManager *assets;
+    void *amem;
+    uint8_t targets[3] = { NPC_OREN, NPC_OLD_JORIN, 20U };
+    uint8_t t_idx;
+    uint16_t pads[4] = { 0U, 0U, 0U, 0U };
+
+    TEST_ASSERT(block != NULL, "alloc engine block");
+    ptr = block + ARENA_TOTAL_TIER1_BYTES;
+    ctx = (EngineContext *)ptr; ptr += sizeof(EngineContext);
+    rmem = ptr; ptr += sizeof(RendererSwState);
+    assets = (AssetManager *)ptr; ptr += sizeof(AssetManager);
+    amem = ptr;
+
+    TEST_ASSERT(engine_init(ctx, block, ARENA_TOTAL_TIER1_BYTES, &g_render_sw_4bpp_vtable, rmem, assets, amem),
+                "engine_init must succeed");
+    TEST_ASSERT(audio_init(amem, audio_state_size(), 22050U, 2U), "audio_init");
+    TEST_ASSERT(g_render_sw_4bpp_vtable.init(rmem, sizeof(RendererSwState), assets), "renderer init");
+    sim_start_new_game(ctx, 1U);
+    sim_configure_viewports(ctx, 320, 240);
+
+    for (t_idx = 0U; t_idx < 3U; t_idx++) {
+        uint8_t nid = targets[t_idx];
+        uint8_t count = npc_get_dialogue_count(nid);
+        char seen[4][128];
+        uint8_t distinct = 0U;
+        uint8_t k;
+        TEST_ASSERT(count >= 3U, "Every villager must have >= 3 dialogue lines");
+
+        /* Clear other NPCs out of the way and place target directly south of player */
+        for (k = 0U; k < MAX_TOTAL_NPCS; k++) {
+            ctx->npcs[k].actor_flags = 0U;
+        }
+        ctx->players[0].room_id = ROOM_ID_VILLAGE;
+        ctx->players[0].elevation_z = 0U;
+        ctx->players[0].tile_x = 31;
+        ctx->players[0].tile_y = 22;
+        ctx->players[0].prev_tile_x = 31;
+        ctx->players[0].prev_tile_y = 22;
+        ctx->players[0].facing_dir = DIR_SOUTH;
+        ctx->players[0].state = STATE_IDLE;
+        ctx->players[0].step_progress = 0U;
+
+        ctx->npcs[nid].entity_id = (uint16_t)(100U + nid);
+        ctx->npcs[nid].kind = ACTOR_NPC;
+        ctx->npcs[nid].room_id = ROOM_ID_VILLAGE;
+        ctx->npcs[nid].elevation_z = 0U;
+        ctx->npcs[nid].tile_x = 31;
+        ctx->npcs[nid].tile_y = 23;
+        ctx->npcs[nid].prev_tile_x = 31;
+        ctx->npcs[nid].prev_tile_y = 23;
+        ctx->npcs[nid].target_x = 31;
+        ctx->npcs[nid].target_y = 23;
+        ctx->npcs[nid].facing_dir = DIR_NORTH;
+        ctx->npcs[nid].state = STATE_IDLE;
+        ctx->npcs[nid].step_progress = 0U;
+        ctx->npcs[nid].combo_step_and_queued = 0U;
+        ctx->npcs[nid].actor_flags = 1U;
+
+        for (k = 0U; k < count && k < 4U; k++) {
+            size_t len;
+            size_t c;
+            uint8_t prev;
+            bool dup = false;
+            ctx->npcs[nid].tile_x = 31;
+            ctx->npcs[nid].tile_y = 23;
+            ctx->npcs[nid].prev_tile_x = 31;
+            ctx->npcs[nid].prev_tile_y = 23;
+            ctx->npcs[nid].step_progress = 0U;
+            ctx->dialogue.active = 0U;
+            pads[0] = BTN_A;
+            engine_step_frame(ctx, SIM_TICK_US, pads, 1U);
+            pads[0] = 0U;
+            TEST_ASSERT(ctx->dialogue.active != 0U, "Talking to villager must open dialogue");
+            len = strlen(ctx->dialogue.text);
+            TEST_ASSERT(len > 0U, "Dialogue line must be non-empty");
+            for (c = 0U; c < len; c++) {
+                uint8_t ch = (uint8_t)ctx->dialogue.text[c];
+                TEST_ASSERT(ch >= 0x20U && ch <= 0x7EU, "Dialogue must be printable ASCII");
+            }
+            for (prev = 0U; prev < distinct; prev++) {
+                if (strcmp(seen[prev], ctx->dialogue.text) == 0) {
+                    dup = true;
+                }
+            }
+            if (!dup) {
+                memcpy(seen[distinct], ctx->dialogue.text, len + 1U);
+                distinct++;
+            }
+            /* Dismiss dialogue cleanly (release A, press A to close, release A) */
+            engine_step_frame(ctx, SIM_TICK_US, pads, 1U);
+            ctx->dialogue.char_count = ctx->dialogue.total_len;
+            pads[0] = BTN_A;
+            engine_step_frame(ctx, SIM_TICK_US, pads, 1U);
+            pads[0] = 0U;
+            engine_step_frame(ctx, SIM_TICK_US, pads, 1U);
+        }
+        TEST_ASSERT(distinct >= count || distinct >= 3U, "Repeated talks must cycle through distinct lines");
+        /* Confirm wrap back to line 0 */
+        ctx->npcs[nid].tile_x = 31;
+        ctx->npcs[nid].tile_y = 23;
+        ctx->npcs[nid].prev_tile_x = 31;
+        ctx->npcs[nid].prev_tile_y = 23;
+        ctx->npcs[nid].step_progress = 0U;
+        ctx->dialogue.active = 0U;
+        pads[0] = BTN_A;
+        engine_step_frame(ctx, SIM_TICK_US, pads, 1U);
+        TEST_ASSERT(strcmp(ctx->dialogue.text, seen[0]) == 0, "Dialogue cycling must wrap cleanly back to first line");
+        pads[0] = 0U;
+        engine_step_frame(ctx, SIM_TICK_US, pads, 1U);
+    }
+
+    free(block);
+    return 0;
+}
+
+static int test_btn_dash(void) {
+    size_t total = ARENA_TOTAL_TIER1_BYTES + sizeof(EngineContext) + sizeof(RendererSwState) +
+                   sizeof(AssetManager) + audio_state_size() + 64U;
+    uint8_t *block = (uint8_t *)calloc(1U, total);
+    uint8_t *ptr;
+    EngineContext *ctx;
+    void *rmem;
+    AssetManager *assets;
+    void *amem;
+    uint16_t pads[4] = { 0U, 0U, 0U, 0U };
+    int16_t start_x;
+    uint32_t t;
+
+    TEST_ASSERT(block != NULL, "alloc engine block");
+    ptr = block + ARENA_TOTAL_TIER1_BYTES;
+    ctx = (EngineContext *)ptr; ptr += sizeof(EngineContext);
+    rmem = ptr; ptr += sizeof(RendererSwState);
+    assets = (AssetManager *)ptr; ptr += sizeof(AssetManager);
+    amem = ptr;
+
+    TEST_ASSERT(engine_init(ctx, block, ARENA_TOTAL_TIER1_BYTES, &g_render_sw_4bpp_vtable, rmem, assets, amem),
+                "engine_init must succeed");
+    TEST_ASSERT(audio_init(amem, audio_state_size(), 22050U, 2U), "audio_init");
+    TEST_ASSERT(g_render_sw_4bpp_vtable.init(rmem, sizeof(RendererSwState), assets), "renderer init");
+    sim_start_new_game(ctx, 1U);
+    sim_configure_viewports(ctx, 320, 240);
+
+    /* Ensure no NPC blocks the dash tile */
+    memset(ctx->npcs, 0, sizeof(ctx->npcs));
+    ctx->players[0].room_id = ROOM_ID_VILLAGE;
+    ctx->players[0].elevation_z = 0U;
+    ctx->players[0].tile_x = 30;
+    ctx->players[0].tile_y = 22;
+    ctx->players[0].prev_tile_x = 30;
+    ctx->players[0].prev_tile_y = 22;
+    ctx->players[0].facing_dir = DIR_SOUTH;
+    ctx->players[0].state = STATE_IDLE;
+    ctx->players[0].step_progress = 0U;
+    ctx->players[0].dash_cooldown = 0U;
+
+    start_x = ctx->players[0].tile_x;
+    pads[0] = (uint16_t)(BTN_DASH | BTN_RIGHT);
+    engine_step_frame(ctx, SIM_TICK_US, pads, 1U);
+
+    TEST_ASSERT(ctx->players[0].state == STATE_DASH, "BTN_DASH + BTN_RIGHT must trigger STATE_DASH immediately");
+    TEST_ASSERT(ctx->players[0].step_speed == STEP_SPEED_DASH, "BTN_DASH must use STEP_SPEED_DASH (40U)");
+    TEST_ASSERT(ctx->players[0].tile_x == start_x + 1, "BTN_DASH must immediately reserve next tile");
+    TEST_ASSERT(ctx->players[0].dash_cooldown == DASH_COOLDOWN_TICKS, "BTN_DASH must apply 24-tick cooldown");
+
+    /* Exact 6 advance ticks at STEP_SPEED_DASH = 40 (240 -> 0) after launch tick */
+    pads[0] = 0U;
+    for (t = 0U; t < 6U; t++) {
+        engine_step_frame(ctx, SIM_TICK_US, pads, 1U);
+    }
+    TEST_ASSERT(ctx->players[0].step_progress == 0U && ctx->players[0].state == STATE_IDLE,
+                "Dash step must arrive cleanly after 6 advance ticks");
+
+    /* Confirm BTN_DASH triggers Dodge Roll in Village Gym */
+    sim_enter_room(ctx, 0U, ROOM_ID_GYM, 11, 16, 0U, DIR_NORTH, true);
+    ctx->players[0].dash_cooldown = 0U;
+    memset(ctx->enemies, 0, sizeof(ctx->enemies));
+    pads[0] = (uint16_t)(BTN_DASH | BTN_RIGHT);
+    engine_step_frame(ctx, SIM_TICK_US, pads, 1U);
+    TEST_ASSERT(ctx->players[0].state == STATE_DODGE, "BTN_DASH in Gym must trigger STATE_DODGE");
+
+    free(block);
+    return 0;
+}
+
+static bool test_pop_audio_cmd(EngineContext *ctx, AudioCmd *out_cmd) {
+    uint16_t tail = ctx->audio_q_tail;
+    if (tail == ctx->audio_q_head) {
+        return false;
+    }
+    if (out_cmd != NULL) {
+        *out_cmd = ctx->audio_queue[tail];
+    }
+    ctx->audio_q_tail = (uint16_t)((tail + 1U) & (MAX_AUDIO_CMDS - 1U));
+    return true;
+}
+
+static bool test_pop_zone_cmd(EngineContext *ctx, uint8_t *out_zone) {
+    AudioCmd cmd;
+    while (test_pop_audio_cmd(ctx, &cmd)) {
+        if (cmd.cmd_type == AUD_CMD_SET_MAJOR_ZONE) {
+            *out_zone = cmd.id;
+            return true;
+        }
+    }
+    return false;
+}
+
+static int test_dungeon_roundtrip_and_audio_zone(void) {
+    size_t total = ARENA_TOTAL_TIER1_BYTES + sizeof(EngineContext) + sizeof(RendererSwState) +
+                   sizeof(AssetManager) + audio_state_size() + 64U;
+    uint8_t *block = (uint8_t *)calloc(1U, total);
+    uint8_t *ptr;
+    EngineContext *ctx;
+    void *rmem;
+    AssetManager *assets;
+    void *amem;
+    uint16_t pads[4] = { 0U, 0U, 0U, 0U };
+    uint8_t zone = 0xFFU;
+    uint32_t t;
+
+    TEST_ASSERT(block != NULL, "alloc engine block");
+    ptr = block + ARENA_TOTAL_TIER1_BYTES;
+    ctx = (EngineContext *)ptr; ptr += sizeof(EngineContext);
+    rmem = ptr; ptr += sizeof(RendererSwState);
+    assets = (AssetManager *)ptr; ptr += sizeof(AssetManager);
+    amem = ptr;
+
+    TEST_ASSERT(engine_init(ctx, block, ARENA_TOTAL_TIER1_BYTES, &g_render_sw_4bpp_vtable, rmem, assets, amem),
+                "engine_init must succeed");
+    TEST_ASSERT(audio_init(amem, audio_state_size(), 22050U, 2U), "audio_init");
+    TEST_ASSERT(g_render_sw_4bpp_vtable.init(rmem, sizeof(RendererSwState), assets), "renderer init");
+    sim_start_new_game(ctx, 1U);
+    sim_configure_viewports(ctx, 320, 240);
+    memset(ctx->npcs, 0, sizeof(ctx->npcs));
+    while (test_pop_audio_cmd(ctx, NULL)) {}
+
+    /* 1. Village: walk North up terrace stairs (31,15 z=0 -> 31,14 stairs -> z=1) */
+    ctx->players[0].room_id = ROOM_ID_VILLAGE;
+    ctx->players[0].elevation_z = 0U;
+    ctx->players[0].tile_x = 31;
+    ctx->players[0].tile_y = 15;
+    ctx->players[0].prev_tile_x = 31;
+    ctx->players[0].prev_tile_y = 15;
+    ctx->players[0].facing_dir = DIR_NORTH;
+    ctx->players[0].step_progress = 0U;
+    ctx->players[0].state = STATE_IDLE;
+
+    pads[0] = BTN_UP;
+    for (t = 0U; t < 20U; t++) {
+        engine_step_frame(ctx, SIM_TICK_US, pads, 1U);
+    }
+    TEST_ASSERT(ctx->players[0].tile_y <= 14 && ctx->players[0].elevation_z == 1U,
+                "Walking North up village stairs must raise elevation_z to 1");
+
+    /* 2. Village upper terrace -> Dungeon portal at (19, 7) */
+    ctx->players[0].tile_x = 19;
+    ctx->players[0].tile_y = 8;
+    ctx->players[0].prev_tile_x = 19;
+    ctx->players[0].prev_tile_y = 8;
+    ctx->players[0].elevation_z = 1U;
+    ctx->players[0].facing_dir = DIR_NORTH;
+    ctx->players[0].step_progress = 0U;
+    ctx->players[0].state = STATE_IDLE;
+    while (test_pop_audio_cmd(ctx, NULL)) {}
+
+    pads[0] = BTN_UP;
+    for (t = 0U; t < 16U; t++) {
+        engine_step_frame(ctx, SIM_TICK_US, pads, 1U);
+        if (ctx->players[0].room_id == ROOM_ID_DUNGEON_F1) {
+            break;
+        }
+    }
+    TEST_ASSERT(ctx->players[0].room_id == ROOM_ID_DUNGEON_F1 && ctx->players[0].elevation_z == 0U,
+                "Stepping into Village dungeon entrance must enter ROOM_ID_DUNGEON_F1 at z=0");
+    TEST_ASSERT(ctx->active_music_zone == ZONE_DUNGEON, "Music zone must switch to ZONE_DUNGEON");
+    TEST_ASSERT(test_pop_zone_cmd(ctx, &zone) && zone == ZONE_DUNGEON,
+                "Audio queue must emit AUD_CMD_SET_MAJOR_ZONE(ZONE_DUNGEON)");
+
+    /* 3. Dungeon exit -> Village (23, 46 -> 19, 9 z=1) */
+    memset(ctx->enemies, 0, sizeof(ctx->enemies));
+    ctx->players[0].tile_x = 23;
+    ctx->players[0].tile_y = 45;
+    ctx->players[0].prev_tile_x = 23;
+    ctx->players[0].prev_tile_y = 45;
+    ctx->players[0].elevation_z = 0U;
+    ctx->players[0].facing_dir = DIR_SOUTH;
+    ctx->players[0].step_progress = 0U;
+    ctx->players[0].state = STATE_IDLE;
+    while (test_pop_audio_cmd(ctx, NULL)) {}
+
+    pads[0] = BTN_DOWN;
+    for (t = 0U; t < 16U; t++) {
+        engine_step_frame(ctx, SIM_TICK_US, pads, 1U);
+        if (ctx->players[0].room_id == ROOM_ID_VILLAGE) {
+            break;
+        }
+    }
+    TEST_ASSERT(ctx->players[0].room_id == ROOM_ID_VILLAGE && ctx->players[0].elevation_z == 1U,
+                "Exiting Dungeon must return cleanly to ROOM_ID_VILLAGE at z=1");
+    TEST_ASSERT(ctx->active_music_zone == ZONE_VILLAGE, "Music zone must return to ZONE_VILLAGE");
+    TEST_ASSERT(test_pop_zone_cmd(ctx, &zone) && zone == ZONE_VILLAGE,
+                "Audio queue must emit AUD_CMD_SET_MAJOR_ZONE(ZONE_VILLAGE)");
+
+    /* 4. Walk back down Village terrace stairs (31,13 z=1 -> 31,14 stairs -> z=0) */
+    ctx->players[0].tile_x = 31;
+    ctx->players[0].tile_y = 13;
+    ctx->players[0].prev_tile_x = 31;
+    ctx->players[0].prev_tile_y = 13;
+    ctx->players[0].elevation_z = 1U;
+    ctx->players[0].facing_dir = DIR_SOUTH;
+    ctx->players[0].step_progress = 0U;
+    ctx->players[0].state = STATE_IDLE;
+
+    pads[0] = BTN_DOWN;
+    for (t = 0U; t < 20U; t++) {
+        engine_step_frame(ctx, SIM_TICK_US, pads, 1U);
+    }
+    TEST_ASSERT(ctx->players[0].tile_y >= 14 && ctx->players[0].elevation_z == 0U,
+                "Walking South down village stairs must return elevation_z to 0");
+
+    free(block);
+    return 0;
+}
+
 int main(void) {
     int fails = 0;
     fails += test_sizes_and_arenas();
@@ -571,6 +902,9 @@ int main(void) {
     fails += test_walk_animation_advances();
     fails += test_camera_zero_jitter_and_no_snap();
     fails += test_mob_ai_and_anim_cadence();
+    fails += test_dialogue_cycling();
+    fails += test_btn_dash();
+    fails += test_dungeon_roundtrip_and_audio_zone();
     if (fails == 0) {
         printf("ALL UNIT TESTS PASSED\n");
         return 0;

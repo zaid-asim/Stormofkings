@@ -1072,6 +1072,20 @@ static void sim_try_drink_soup(EngineContext *ctx, uint8_t player_idx) {
     }
 }
 
+static const char *sim_next_npc_dialogue_line(Actor *n, uint8_t npc_id, const NpcDef *def) {
+    uint8_t count = npc_get_dialogue_count(npc_id);
+    const char *line = NULL;
+    if (count > 0U) {
+        uint8_t cursor = (uint8_t)(n->combo_step_and_queued % count);
+        line = npc_get_dialogue_line(npc_id, cursor);
+        n->combo_step_and_queued = (uint8_t)((cursor + 1U) % count);
+    }
+    if (line == NULL) {
+        line = (def->line_default != NULL) ? def->line_default : "Quiet winds today.";
+    }
+    return line;
+}
+
 static bool sim_try_interact_tile_or_npc(EngineContext *ctx, uint8_t player_idx) {
     Actor *p = &ctx->players[player_idx];
     const RomMapTemplate *map = sim_room_map(ctx, p->room_id);
@@ -1127,7 +1141,7 @@ static bool sim_try_interact_tile_or_npc(EngineContext *ctx, uint8_t player_idx)
                 sim_open_dialogue(ctx, msg);
                 return true;
             }
-            sim_open_dialogue(ctx, def->line_default != NULL ? def->line_default : "Quiet winds today.");
+            sim_open_dialogue(ctx, sim_next_npc_dialogue_line(n, i, def));
             return true;
         }
     }
@@ -1594,6 +1608,7 @@ static void sim_try_start_step(EngineContext *ctx, Actor *a, uint8_t dir, bool i
 static void sim_check_player_portal(EngineContext *ctx, uint8_t player_idx) {
     Actor *p = &ctx->players[player_idx];
     const RomMapTemplate *map = sim_room_map(ctx, p->room_id);
+    const RoomInstance *room;
     uint8_t i;
     if (map == NULL || map->portals == NULL) {
         return;
@@ -1605,6 +1620,21 @@ static void sim_check_player_portal(EngineContext *ctx, uint8_t player_idx) {
                            (int16_t)pt->dst_x, (int16_t)pt->dst_y,
                            pt->dst_z, pt->dst_dir, pt->is_major_zone != 0U);
             return;
+        }
+    }
+    /* Support 2-tile-wide TILE_DOOR_DUNGEON_EXIT gates if only one half is registered */
+    room = &ctx->rooms[p->room_id];
+    if (sim_effective_tile_id(map, room, p->tile_x, p->tile_y) == TILE_DOOR_DUNGEON_EXIT) {
+        for (i = 0U; i < map->portal_count; i++) {
+            const MapPortal *pt = &map->portals[i];
+            int16_t dx = (int16_t)((int16_t)pt->src_x - p->tile_x);
+            if ((int16_t)pt->src_y == p->tile_y && (dx == -1 || dx == 1) &&
+                sim_effective_tile_id(map, room, (int16_t)pt->src_x, (int16_t)pt->src_y) == TILE_DOOR_DUNGEON_EXIT) {
+                sim_enter_room(ctx, player_idx, pt->dst_room_id,
+                               (int16_t)pt->dst_x, (int16_t)pt->dst_y,
+                               pt->dst_z, pt->dst_dir, pt->is_major_zone != 0U);
+                return;
+            }
         }
     }
 }
@@ -1830,6 +1860,32 @@ static void sim_update_player(EngineContext *ctx, uint8_t idx) {
             p->actor_flags = (uint8_t)(p->actor_flags & ~AFLAG_ACTION_FIRED);
         }
         return;
+    }
+
+    /* Dedicated BTN_DASH: crisp 1-tile Dash (Village & Dungeon) or Dodge Roll (Gym) */
+    if ((input_is_held(in, BTN_DASH) || input_just_pressed(in, BTN_DASH)) && p->dash_cooldown == 0U) {
+        uint8_t ddir = sim_held_dir_from_input(in);
+        if (ddir < 4U) {
+            in->triggered_dash_dir = DIR_NONE;
+            p->buffered_dir        = DIR_NONE;
+            p->tap_turn_ticks      = 0U;
+            sim_try_start_step(ctx, p, ddir, true);
+            if (p->room_id == ROOM_ID_GYM && p->step_progress > 0U) {
+                p->state         = STATE_DODGE;
+                p->invuln_ticks  = DODGE_IFRAMES_TICKS;
+                p->dash_cooldown = DODGE_COOLDOWN_TICKS;
+            }
+            return;
+        }
+        if (input_just_pressed(in, BTN_DASH) && p->room_id == ROOM_ID_GYM) {
+            sim_try_start_step(ctx, p, p->facing_dir, true);
+            if (p->step_progress > 0U) {
+                p->state         = STATE_DODGE;
+                p->invuln_ticks  = DODGE_IFRAMES_TICKS;
+                p->dash_cooldown = DODGE_COOLDOWN_TICKS;
+            }
+            return;
+        }
     }
 
     /* Double-tap dungeon dash */
