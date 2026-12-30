@@ -865,12 +865,40 @@ static void rsw_build_hair_palette_assets(
 #endif
 
 static void rsw_actor_world_pos(const Actor *a, int32_t *out_wx, int32_t *out_wy) {
-    int32_t cur_wx  = (int32_t)a->tile_x * TILE_UNITS;
-    int32_t cur_wy  = (int32_t)a->tile_y * TILE_UNITS;
-    int32_t prev_wx = (int32_t)a->prev_tile_x * TILE_UNITS;
-    int32_t prev_wy = (int32_t)a->prev_tile_y * TILE_UNITS;
-    *out_wx = cur_wx + (((prev_wx - cur_wx) * (int32_t)a->step_progress) / (int32_t)STEP_MAX);
-    *out_wy = cur_wy + (((prev_wy - cur_wy) * (int32_t)a->step_progress) / (int32_t)STEP_MAX);
+    int32_t cur_wx;
+    int32_t cur_wy;
+    int32_t prev_wx;
+    int32_t prev_wy;
+    int32_t p;
+    int32_t dx;
+    int32_t dy;
+
+    if (a == NULL) {
+        return;
+    }
+    cur_wx = (int32_t)a->tile_x * TILE_UNITS;
+    cur_wy = (int32_t)a->tile_y * TILE_UNITS;
+    if (a->step_progress == 0U) {
+        if (out_wx != NULL) { *out_wx = cur_wx; }
+        if (out_wy != NULL) { *out_wy = cur_wy; }
+        return;
+    }
+    prev_wx = (int32_t)a->prev_tile_x * TILE_UNITS;
+    prev_wy = (int32_t)a->prev_tile_y * TILE_UNITS;
+    p = (int32_t)a->step_progress;
+    if (p > (int32_t)STEP_MAX) {
+        p = (int32_t)STEP_MAX;
+    }
+    dx = prev_wx - cur_wx;
+    dy = prev_wy - cur_wy;
+    if (out_wx != NULL) {
+        *out_wx = (dx >= 0) ? (cur_wx + (dx * p) / (int32_t)STEP_MAX)
+                            : (cur_wx - ((-dx) * p) / (int32_t)STEP_MAX);
+    }
+    if (out_wy != NULL) {
+        *out_wy = (dy >= 0) ? (cur_wy + (dy * p) / (int32_t)STEP_MAX)
+                            : (cur_wy - ((-dy) * p) / (int32_t)STEP_MAX);
+    }
 }
 
 /* =========================================================================
@@ -1239,7 +1267,7 @@ static bool rsw_draw_actor_rpak_scaled(
     uint8_t dir_base = 0U;
     uint8_t tool_dir_base = 0U;
     bool flip_x = false;
-    bool is_walking = (state == STATE_WALK || state == STATE_DASH);
+    bool is_walking = (state == STATE_WALK || state == STATE_DASH || state == STATE_DODGE);
     bool has_tool = (state == STATE_COMBO_1 || state == STATE_COMBO_2 ||
                      state == STATE_COMBO_3 || state == STATE_DIG);
     uint8_t sub_f = (uint8_t)(((uint16_t)anim_phase >> 4) & 0x0FU);

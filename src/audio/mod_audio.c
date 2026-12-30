@@ -2122,9 +2122,9 @@ void audio_render_block(void *audio_mem, int16_t *pcm_out, uint32_t sample_frame
             mus_r += audio_sar(s * gr, 15u);
         }
 
-        /* Headroom trim on 6-voice music bus */
-        mus_l = audio_sar(mus_l, 1u);
-        mus_r = audio_sar(mus_r, 1u);
+        /* Balanced headroom trim on 6-voice music bus (0.75x) */
+        mus_l = audio_sar(mus_l * 3, 2u);
+        mus_r = audio_sar(mus_r * 3, 2u);
 
         /* Indoor Acoustic SVF Low-Pass Filter (smooth dry/wet crossfade over 0.85 s) */
         {
@@ -2167,6 +2167,9 @@ void audio_render_block(void *audio_mem, int16_t *pcm_out, uint32_t sample_frame
             sfx_l += audio_sar(s * gl, 15u);
             sfx_r += audio_sar(s * gr, 15u);
         }
+        /* Gentle SFX bus trim (0.75x) so peaks leave headroom over music */
+        sfx_l = audio_sar(sfx_l * 3, 2u);
+        sfx_r = audio_sar(sfx_r * 3, 2u);
 
         /* 3. Render 2 Ambience buses (6 smooth spatial emitters) */
         audio_render_ambience(st, &amb_l, &amb_r, &amb_echo);

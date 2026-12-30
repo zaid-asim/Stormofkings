@@ -380,7 +380,7 @@ const uint16_t *assets_get_custom_ramp_rgb565(
     if (bank >= mgr->palette_count) return NULL;
 
     /* Note: SKIN ramp 5 starts at col 15 of bank 16; caller receives contiguous
-     * pointer only within flat palettes_rgb565[32][16] array, which IS contiguous! */
+     * pointer only within flat palettes_rgb565[128][16] array, which IS contiguous! */
     if (out_len) *out_len = (uint8_t)stride;
     return &mgr->palettes_rgb565[bank][col];
 }

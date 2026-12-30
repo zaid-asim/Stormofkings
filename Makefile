@@ -62,7 +62,7 @@ wasm:
 	$(EMCC) -std=gnu99 -Wall -Wextra -Werror -Wconversion -Wshadow -O2 $(INC_FLAGS) -c src/hal/hal_wasm.c -o build/wasm/hal_wasm.o
 	$(EMCC) -O2 build/wasm/*.o \
 		-s WASM=1 \
-		-s EXPORTED_FUNCTIONS='["_main","_wasm_audio_pull","_wasm_set_players"]' \
+		-s EXPORTED_FUNCTIONS='["_main","_wasm_audio_pull","_wasm_set_players","_wasm_audio_init"]' \
 		-s ALLOW_MEMORY_GROWTH=0 \
 		-s INITIAL_MEMORY=16777216 \
 		--preload-file $(WASM_DIR)/assets_tier1.rpak@assets_tier1.rpak \
@@ -70,11 +70,11 @@ wasm:
 
 pc:
 	mkdir -p build
-	$(CC) $(C99_FLAGS) $(INC_FLAGS) $(CORE_SRCS) src/hal/hal_pc_sdl.c $$(pkg-config --cflags --libs sdl2) -o build/zaid_asim
+	$(CC) $(C99_FLAGS) -DRPAK_DEFAULT_PATH=\"$(WASM_DIR)/assets_tier1.rpak\" $(INC_FLAGS) $(CORE_SRCS) src/hal/hal_pc_sdl.c $$(pkg-config --cflags --libs sdl2) -o build/zaid_asim
 
 previews:
 	mkdir -p build
-	$(CC) $(C99_FLAGS) $(INC_FLAGS) $(CORE_SRCS) tools/export_previews.c -o build/export_previews
+	$(CC) $(C99_FLAGS) -DRPAK_DEFAULT_PATH=\"$(WASM_DIR)/assets_tier1.rpak\" $(INC_FLAGS) $(CORE_SRCS) tools/export_previews.c -o build/export_previews
 	./build/export_previews
 
 clean:

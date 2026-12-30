@@ -10,6 +10,10 @@
 #include <stdlib.h>
 #include <string.h>
 
+#ifndef RPAK_DEFAULT_PATH
+#define RPAK_DEFAULT_PATH "builds/v5/assets_tier1.rpak"
+#endif
+
 uint32_t hal_time_us(void) { return 0U; }
 void hal_sleep_us(uint32_t us) { (void)us; }
 void *hal_alloc_block(size_t bytes) { return calloc(1U, bytes); }
@@ -136,7 +140,7 @@ int main(void) {
     audio_init(amem, audio_state_size(), 22050U, 2U);
 
     uint8_t *rpak = NULL;
-    FILE *f = fopen("builds/v4/assets_tier1.rpak", "rb");
+    FILE *f = fopen(RPAK_DEFAULT_PATH, "rb");
     if (f != NULL) {
         fseek(f, 0, SEEK_END);
         long sz = ftell(f);

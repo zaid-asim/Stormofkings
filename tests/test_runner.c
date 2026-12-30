@@ -269,6 +269,126 @@ static int test_npc_and_double_tap_dash(void) {
     return 0;
 }
 
+static int test_walk_animation_advances(void) {
+    size_t total = ARENA_TOTAL_TIER1_BYTES + sizeof(EngineContext) + sizeof(RendererSwState) +
+                   sizeof(AssetManager) + audio_state_size() + 64U;
+    uint8_t *block = (uint8_t *)calloc(1U, total);
+    TEST_ASSERT(block != NULL, "alloc engine block");
+
+    uint8_t *ptr = block + ARENA_TOTAL_TIER1_BYTES;
+    EngineContext *ctx = (EngineContext *)ptr; ptr += sizeof(EngineContext);
+    void *rmem = ptr; ptr += sizeof(RendererSwState);
+    AssetManager *assets = (AssetManager *)ptr; ptr += sizeof(AssetManager);
+    void *amem = ptr;
+
+    TEST_ASSERT(engine_init(ctx, block, ARENA_TOTAL_TIER1_BYTES, &g_render_sw_4bpp_vtable, rmem, assets, amem),
+                "engine_init must succeed");
+    TEST_ASSERT(audio_init(amem, audio_state_size(), 22050U, 2U), "audio_init");
+    TEST_ASSERT(g_render_sw_4bpp_vtable.init(rmem, sizeof(RendererSwState), assets), "renderer init");
+    sim_start_new_game(ctx, 1U);
+    sim_configure_viewports(ctx, 320, 240);
+
+    /* Ensure player starts in an open walkable corridor facing East in Village */
+    ctx->players[0].facing_dir = DIR_EAST;
+    ctx->players[0].tap_turn_ticks = 0U;
+    ctx->players[0].state = STATE_IDLE;
+    ctx->players[0].anim_phase = 0U;
+    ctx->players[0].step_progress = 0U;
+    sim_enter_room(ctx, 0U, ROOM_ID_GYM, 8, 8, 0U, DIR_EAST, false);
+    ctx->players[0].facing_dir = DIR_EAST;
+    ctx->players[0].tap_turn_ticks = 0U;
+
+    uint16_t pads[4] = { BTN_RIGHT, 0U, 0U, 0U };
+    uint32_t seen_sub_f_mask = 0U;
+    uint8_t distinct_sub_f = 0U;
+    uint32_t walking_ticks = 0U;
+    uint32_t t;
+    for (t = 0U; t < 36U; t++) {
+        engine_step_frame(ctx, SIM_TICK_US, pads, 1U);
+        const Actor *pl = &ctx->players[0];
+        if (pl->state == STATE_WALK) {
+            uint8_t sub_f = (uint8_t)(((uint16_t)pl->anim_phase >> 4) & 0x0FU);
+            walking_ticks++;
+            if ((seen_sub_f_mask & (1U << sub_f)) == 0U) {
+                seen_sub_f_mask |= (1U << sub_f);
+                distinct_sub_f++;
+            }
+        }
+    }
+    TEST_ASSERT(walking_ticks >= 30U, "player must remain in STATE_WALK while holding BTN_RIGHT");
+    TEST_ASSERT(distinct_sub_f >= 4U, "walk anim_phase must visit >= 4 distinct sub_f frames across 36 ticks");
+
+    free(block);
+    return 0;
+}
+
+static int test_camera_zero_jitter_and_no_snap(void) {
+    size_t total = ARENA_TOTAL_TIER1_BYTES + sizeof(EngineContext) + sizeof(RendererSwState) +
+                   sizeof(AssetManager) + audio_state_size() + 64U;
+    uint8_t *block = (uint8_t *)calloc(1U, total);
+    TEST_ASSERT(block != NULL, "alloc engine block");
+
+    uint8_t *ptr = block + ARENA_TOTAL_TIER1_BYTES;
+    EngineContext *ctx = (EngineContext *)ptr; ptr += sizeof(EngineContext);
+    void *rmem = ptr; ptr += sizeof(RendererSwState);
+    AssetManager *assets = (AssetManager *)ptr; ptr += sizeof(AssetManager);
+    void *amem = ptr;
+
+    TEST_ASSERT(engine_init(ctx, block, ARENA_TOTAL_TIER1_BYTES, &g_render_sw_4bpp_vtable, rmem, assets, amem),
+                "engine_init must succeed");
+    TEST_ASSERT(audio_init(amem, audio_state_size(), 22050U, 2U), "audio_init");
+    TEST_ASSERT(g_render_sw_4bpp_vtable.init(rmem, sizeof(RendererSwState), assets), "renderer init");
+    sim_start_new_game(ctx, 1U);
+    sim_configure_viewports(ctx, 320, 240);
+
+    sim_enter_room(ctx, 0U, ROOM_ID_GYM, 8, 8, 0U, DIR_EAST, false);
+    ctx->players[0].facing_dir = DIR_EAST;
+    ctx->players[0].tap_turn_ticks = 0U;
+
+    const int32_t max_step_delta = (int32_t)((TILE_UNITS * STEP_SPEED_WALK) / STEP_MAX) + 1;
+    int32_t prev_cam_wx = 0;
+    int32_t prev_cam_px = 0;
+    bool have_prev = false;
+    uint16_t pads[4] = { 0U, 0U, 0U, 0U };
+    uint32_t t;
+
+    for (t = 0U; t < 30U; t++) {
+        int32_t pwx = 0;
+        int32_t pwy = 0;
+        int32_t cam_wx;
+        int32_t cam_wy;
+        int32_t cam_px;
+
+        pads[0] = (t < 24U) ? BTN_RIGHT : 0U;
+        engine_step_frame(ctx, SIM_TICK_US, pads, 1U);
+
+        sim_get_actor_world_pos(&ctx->players[0], &pwx, &pwy);
+        cam_wx = ctx->viewports[0].cam_wx;
+        cam_wy = ctx->viewports[0].cam_wy;
+        cam_px = cam_wx >> 4;
+
+        TEST_ASSERT(cam_wx == pwx && cam_wy == pwy,
+                    "camera world pos must match sim_get_actor_world_pos identically on every tick");
+
+        if (have_prev) {
+            int32_t delta_wx = cam_wx - prev_cam_wx;
+            int32_t delta_px = cam_px - prev_cam_px;
+            TEST_ASSERT(delta_wx >= 0 && delta_px >= 0,
+                        "cam_wx/cam_px_x must move monotonically non-decreasing (no backward jitter)");
+            if (t >= 24U) {
+                TEST_ASSERT(delta_wx <= max_step_delta,
+                            "camera must not snap/jump more than 1 step increment on stop");
+            }
+        }
+        prev_cam_wx = cam_wx;
+        prev_cam_px = cam_px;
+        have_prev = true;
+    }
+
+    free(block);
+    return 0;
+}
+
 int main(void) {
     int fails = 0;
     fails += test_sizes_and_arenas();
@@ -277,6 +397,8 @@ int main(void) {
     fails += test_dsp_safety();
     fails += test_sim_movement_and_alpha();
     fails += test_npc_and_double_tap_dash();
+    fails += test_walk_animation_advances();
+    fails += test_camera_zero_jitter_and_no_snap();
     if (fails == 0) {
         printf("ALL UNIT TESTS PASSED\n");
         return 0;

@@ -299,3 +299,28 @@ All timestamps are UTC. Secrets, tokens, credentials, and raw private chain-of-t
 - `tools/ingest_packs.py`, `tools/export_previews.c`, `src/hal/hal_pc_sdl.c`
 - `assets_src/tier1_16px/*` (19 ingested slots), `builds/v4/*`, `docs/media/{title,customize,village,split4}.png`
 - `logs/INDEX.md`, `logs/action_log.md`, `logs/sessions/session_003_v4_pack_ingestion.md`
+
+---
+
+## Session 004 — 2026-12-30T10:47Z (`builds/v5/` Pre-Lock Audit, Exact-Color Pipeline, Camera/Walk & Browser Audio Fixes)
+
+### High-Level Rationale
+- Integrated 4 parallel subagent workstreams while honoring the `STOP & SHOW FIRST` gate (Hero/Villager sprites not locked yet).
+- Audited all 14 visual packs → `build/ingestion_audit/v5_character_and_house_candidates.png` (70 candidates, exact original PNG colors, gitignored) and `docs/MISSING_ASSETS.md`.
+- Expanded `.rpak` palette banks `32 → 128` (`4,096 B`) and added `--exact-palettes` / `--dry-run` exact 1:1 RGB565 preservation to `tools/ingest_packs.py`.
+- Fixed hardcoded `.rpak` paths via `-DRPAK_DEFAULT_PATH` in `Makefile`, `tools/export_previews.c`, and `src/hal/hal_pc_sdl.c`.
+- Fixed Bug 1 (camera world-pos divergence / jitter) & Bug 2 (`sim_update_player()` never incrementing `anim_phase` during movement!) + added 2 regression tests in `tests/test_runner.c`.
+- Fixed browser audio unlock, live status badge, `2048`-sample buffer, sample-rate sync (`_wasm_audio_init` exported in `Makefile`), and 60 Hz frame-pacing deadband in `builds/v5/index.html`, `src/hal/hal_wasm.c`, and `src/audio/mod_audio.c`.
+- Created `logs/HANDOFF_STATE.md` for seamless multi-agent continuation.
+
+### Verification Gates (All Exit 0)
+- `make audit`: **PASS: zero forbidden symbols**
+- `make test` & `make san` (ASan/UBSan): **ALL UNIT TESTS PASSED**
+- `build/audio_audit/*.wav`: 0 clipped samples on all 3 dev WAVs.
+
+### Files Created / Modified
+- `Makefile`, `src/assets/mod_assets.{h,c}`, `tools/rpak_packer.c`, `tools/ingest_packs.py`
+- `tools/export_previews.c`, `src/hal/hal_pc_sdl.c`, `src/hal/hal_wasm.c`, `src/audio/mod_audio.c`
+- `src/core/mod_sim.c`, `src/gfx/render_sw_4bpp.c`, `tests/test_runner.c`
+- `builds/v5/index.html`, `builds/v5/assets_tier1.rpak` (starting copy pending user sprite pick)
+- `docs/MISSING_ASSETS.md`, `logs/HANDOFF_STATE.md`, `logs/INDEX.md`, `logs/action_log.md`, `logs/sessions/session_004_v5_audit_and_fixes.md`

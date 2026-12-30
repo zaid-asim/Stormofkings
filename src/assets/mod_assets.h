@@ -11,7 +11,7 @@
 #define RPAK_ENTRY_BYTES      24U
 #define RPAK_LRU_SLOT_SIZE    512U
 #define RPAK_LRU_MAX_SLOTS    128U        /* 128 * 512 = 64 KB cap */
-#define RPAK_MAX_PALETTES     32U         /* Host-endian unpacked palette cache */
+#define RPAK_MAX_PALETTES     128U        /* Host-endian unpacked palette cache (4 KB) */
 
 /* AssetEntry.flags bits */
 #define RPAK_FLAG_PAL_CYCLE        (1U << 0)

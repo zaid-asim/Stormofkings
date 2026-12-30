@@ -1599,6 +1599,10 @@ static void sim_update_player(EngineContext *ctx, uint8_t idx) {
 
     /* Advance active step interpolation */
     if (p->step_progress > 0U) {
+        if (p->state == STATE_WALK || p->state == STATE_DASH || p->state == STATE_DODGE) {
+            uint8_t anim_step = (p->state == STATE_DASH || p->state == STATE_DODGE) ? 24U : 16U;
+            p->anim_phase = (uint8_t)(p->anim_phase + anim_step);
+        }
         held_dir = sim_held_dir_from_input(in);
         if (held_dir < 4U && p->step_progress <= (uint8_t)(p->step_speed * INPUT_BUFFER_TICKS)) {
             p->buffered_dir = held_dir; /* 4-frame input buffer */
@@ -1778,6 +1782,9 @@ static void sim_update_player(EngineContext *ctx, uint8_t idx) {
         uint8_t bdir = p->buffered_dir;
         p->buffered_dir = DIR_NONE;
         sim_try_start_step(ctx, p, bdir, false);
+        if (p->state == STATE_IDLE) {
+            p->anim_phase = 0U;
+        }
         return;
     }
 
@@ -1787,16 +1794,22 @@ static void sim_update_player(EngineContext *ctx, uint8_t idx) {
         if (held_dir != p->facing_dir) {
             p->facing_dir     = held_dir;
             p->tap_turn_ticks = 1U;
+            p->anim_phase     = 0U;
             return;
         }
         if (p->tap_turn_ticks > 0U && p->tap_turn_ticks < TAP_TO_TURN_TICKS) {
             p->tap_turn_ticks++;
+            p->anim_phase = 0U;
             return;
         }
         p->tap_turn_ticks = 0U;
         sim_try_start_step(ctx, p, held_dir, false);
+        if (p->state == STATE_IDLE) {
+            p->anim_phase = 0U;
+        }
     } else {
         p->tap_turn_ticks = 0U;
+        p->anim_phase     = 0U;
     }
 }
 
@@ -1832,6 +1845,7 @@ static void sim_update_enemies(EngineContext *ctx) {
         }
 
         if (e->step_progress > 0U) {
+            e->anim_phase = (uint8_t)(e->anim_phase + 14U);
             if (e->step_progress <= e->step_speed) {
                 e->step_progress = 0U;
             } else {
@@ -2138,8 +2152,15 @@ static void sim_update_npcs(EngineContext *ctx) {
         }
         n->anim_ticks++;
         if (n->step_progress > 0U) {
+            n->state = STATE_WALK;
+            n->anim_phase = (uint8_t)(n->anim_phase + 12U);
             if (n->step_progress <= n->step_speed) {
                 n->step_progress = 0U;
+                if (n->tile_x == n->target_x && n->tile_y == n->target_y &&
+                    rt->assigned_owner == 0xFFU) {
+                    n->state = STATE_IDLE;
+                    n->anim_phase = 0U;
+                }
             } else {
                 n->step_progress = (uint8_t)(n->step_progress - n->step_speed);
             }
@@ -2775,6 +2796,8 @@ void sim_get_actor_world_pos(const Actor *a, int32_t *out_wx, int32_t *out_wy) {
     int32_t prev_wx;
     int32_t prev_wy;
     int32_t p;
+    int32_t dx;
+    int32_t dy;
 
     if (a == NULL) {
         return;
@@ -2792,11 +2815,15 @@ void sim_get_actor_world_pos(const Actor *a, int32_t *out_wx, int32_t *out_wy) {
     if (p > (int32_t)STEP_MAX) {
         p = (int32_t)STEP_MAX;
     }
+    dx = prev_wx - cur_wx;
+    dy = prev_wy - cur_wy;
     if (out_wx != NULL) {
-        *out_wx = cur_wx + (((prev_wx - cur_wx) * p) / (int32_t)STEP_MAX);
+        *out_wx = (dx >= 0) ? (cur_wx + (dx * p) / (int32_t)STEP_MAX)
+                            : (cur_wx - ((-dx) * p) / (int32_t)STEP_MAX);
     }
     if (out_wy != NULL) {
-        *out_wy = cur_wy + (((prev_wy - cur_wy) * p) / (int32_t)STEP_MAX);
+        *out_wy = (dy >= 0) ? (cur_wy + (dy * p) / (int32_t)STEP_MAX)
+                            : (cur_wy - ((-dy) * p) / (int32_t)STEP_MAX);
     }
 }
 

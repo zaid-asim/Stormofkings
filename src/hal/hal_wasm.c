@@ -20,7 +20,8 @@ static EngineContext *g_ctx = NULL;
 static uint8_t      *g_rpak_buf = NULL;
 static size_t        g_rpak_len = 0U;
 static uint8_t       g_rgba_fb[320U * 240U * 4U];
-static int16_t       g_audio_scratch[512U * 2U];
+static int16_t       g_audio_scratch[2048U * 2U];
+static uint32_t      g_audio_sample_rate = 22050U;
 static uint32_t      g_last_time_us = 0U;
 
 uint32_t hal_time_us(void) {
@@ -142,9 +143,33 @@ static void rgb565_to_rgba(const uint16_t *src, uint8_t *dst, size_t count) {
 
 #ifdef __EMSCRIPTEN__
 EMSCRIPTEN_KEEPALIVE
+void wasm_audio_init(uint32_t sample_rate) {
+    if (sample_rate < 8000U || sample_rate > 96000U) {
+        sample_rate = 22050U;
+    }
+    if (g_ctx == NULL || g_ctx->audio_mem == NULL) {
+        return;
+    }
+    if (sample_rate != g_audio_sample_rate) {
+        g_audio_sample_rate = sample_rate;
+        audio_init(g_ctx->audio_mem, audio_state_size(), sample_rate, 2U);
+        {
+            AudioCmd cmd;
+            cmd.cmd_type = (uint8_t)AUD_CMD_SET_MAJOR_ZONE;
+            cmd.id = (uint8_t)ZONE_VILLAGE;
+            cmd.param_a = 0U;
+            cmd.param_b = 0U;
+            cmd.extra = 0U;
+            audio_push_cmd(g_ctx, cmd);
+            audio_process_commands(g_ctx->audio_mem, g_ctx);
+        }
+    }
+}
+
+EMSCRIPTEN_KEEPALIVE
 int16_t *wasm_audio_pull(uint32_t sample_frames) {
-    if (sample_frames > 512U) {
-        sample_frames = 512U;
+    if (sample_frames > 2048U) {
+        sample_frames = 2048U;
     }
     if (g_ctx != NULL && g_ctx->audio_mem != NULL) {
         audio_process_commands(g_ctx->audio_mem, g_ctx);
@@ -172,8 +197,17 @@ void wasm_set_players(int count) {
 
 static void main_loop_tick(void) {
     uint32_t now = hal_time_us();
-    uint32_t dt = now - g_last_time_us;
+    uint32_t dt = (now >= g_last_time_us) ? (now - g_last_time_us) : 16666U;
     g_last_time_us = now;
+
+    /* Clamp extreme browser timer pauses/spikes (e.g. tab switch) */
+    if (dt > 100000U) {
+        dt = 100000U;
+    }
+    /* Deadband/snap near-60 Hz display jitter to avoid 0-tick / 2-tick cadence stutter */
+    if (dt >= 15000U && dt <= 18333U) {
+        dt = 16666U;
+    }
 
     uint16_t pads[4] = { 0U, 0U, 0U, 0U };
     uint8_t active = hal_poll_inputs(pads);
@@ -255,7 +289,17 @@ int main(void) {
         assets_init_from_memory(assets, g_rpak_buf, g_rpak_len, lru_mem, 64U * 1024U);
     }
 
-    audio_init(audio_mem, audio_state_size(), 22050U, 2U);
+    audio_init(audio_mem, audio_state_size(), g_audio_sample_rate, 2U);
+    {
+        AudioCmd boot_cmd;
+        boot_cmd.cmd_type = (uint8_t)AUD_CMD_SET_MAJOR_ZONE;
+        boot_cmd.id = (uint8_t)ZONE_VILLAGE;
+        boot_cmd.param_a = 0U;
+        boot_cmd.param_b = 0U;
+        boot_cmd.extra = 0U;
+        audio_push_cmd(g_ctx, boot_cmd);
+        audio_process_commands(audio_mem, g_ctx);
+    }
     g_render_sw_4bpp_vtable.init(render_mem, sizeof(RendererSwState), assets);
     sim_configure_viewports(g_ctx, 320, 240);
 

@@ -16,6 +16,7 @@ Mandates (docs/07_ASSET_AND_AUDIO_INGESTION.md):
 
 from __future__ import annotations
 
+import argparse
 import json
 import math
 import os
@@ -65,6 +66,22 @@ def rgb565_to_rgb8(val: int) -> Tuple[int, int, int]:
     return (r, g, b)
 
 
+def rgb8_to_rgb565(r: int, g: int, b: int) -> int:
+    r5 = (r * 31 + 127) // 255
+    g6 = (g * 63 + 127) // 255
+    b5 = (b * 31 + 127) // 255
+    return (r5 << 11) | (g6 << 5) | b5
+
+
+def rgb565_to_hex(val: int) -> str:
+    r, g, b = rgb565_to_rgb8(val)
+    return f"#{r:02X}{g:02X}{b:02X}"
+
+
+MASTER_BANK_COUNT = 26  # Banks 0..25 are sacred (day/dusk/night + customization ramps)
+MAX_PALETTE_BANKS = 128
+
+
 def _srgb_to_linear(c: int) -> float:
     x = c / 255.0
     if x <= 0.04045:
@@ -94,18 +111,183 @@ def rgb_to_oklab(r: int, g: int, b: int) -> Tuple[float, float, float]:
     return (L, a, bb)
 
 
+def _oklab_dist_sq(p: Tuple[float, float, float], q: Tuple[float, float, float]) -> float:
+    dL = p[0] - q[0]
+    da = p[1] - q[1]
+    db = p[2] - q[2]
+    return dL * dL + (da * da + db * db) * 2.4
+
+
+def extract_exact_or_kmeans_palette(
+    images: Sequence[Image.Image],
+    max_colors: int = 15,
+    force_opaque: bool = False,
+) -> Tuple[List[int], Dict[str, object]]:
+    """
+    Build a dedicated 16-color RGB565 palette bank (Index 0 = transparent 0x0000).
+    - If opaque pixels contain <= max_colors unique RGB565 colors, preserve EVERY
+      EXACT ORIGINAL COLOR 1:1 (zero distortion!).
+    - Otherwise, run deterministic OKLab k-means (medoid-snapped) exclusively on
+      this asset's pixels, pinning its darkest outline pixel and brightest highlight
+      pixel so silhouettes and glints never wash out.
+    """
+    if max_colors < 1 or max_colors > 15:
+        raise ValueError(f"max_colors must be 1..15, got {max_colors}")
+
+    unique_rgb8: set[Tuple[int, int, int]] = set()
+    freq565: Dict[int, int] = {}
+    for im in images:
+        rgba = im.convert("RGBA")
+        w, h = rgba.size
+        px = rgba.load()
+        for y in range(h):
+            for x in range(w):
+                r, g, b, a = px[x, y]
+                if force_opaque or a >= 128:
+                    unique_rgb8.add((r, g, b))
+                    c565 = rgb8_to_rgb565(r, g, b)
+                    freq565[c565] = freq565.get(c565, 0) + 1
+
+    if not freq565:
+        return [0] * 16, {
+            "mode": "empty",
+            "unique_rgb8": 0,
+            "unique_rgb565": 0,
+            "used_slots": 0,
+        }
+
+    # Deterministic order: sort by RGB565 value before computing OKLab
+    items: List[Tuple[int, int, Tuple[float, float, float]]] = []
+    for c565 in sorted(freq565.keys()):
+        rgb = rgb565_to_rgb8(c565)
+        items.append((c565, freq565[c565], rgb_to_oklab(*rgb)))
+
+    if len(items) <= max_colors:
+        ordered = sorted(items, key=lambda it: (it[2][0], it[0]))
+        bank = [0] + [it[0] for it in ordered]
+        while len(bank) < 16:
+            bank.append(0)
+        return bank, {
+            "mode": "exact",
+            "unique_rgb8": len(unique_rgb8),
+            "unique_rgb565": len(items),
+            "used_slots": len(ordered),
+        }
+
+    # Pin darkest (lowest L, tie-break highest freq) and brightest (highest L, tie-break highest freq)
+    darkest_idx = min(range(len(items)), key=lambda i: (items[i][2][0], -items[i][1], items[i][0]))
+    brightest_idx = max(range(len(items)), key=lambda i: (items[i][2][0], items[i][1], -items[i][0]))
+
+    chosen: List[int] = [darkest_idx]
+    if brightest_idx != darkest_idx:
+        chosen.append(brightest_idx)
+
+    # Deterministic farthest-point seeding weighted slightly by log(freq + 1)
+    while len(chosen) < max_colors:
+        best_i = -1
+        best_score = -1.0
+        for i, (_, cnt, lab) in enumerate(items):
+            if i in chosen:
+                continue
+            min_d = min(_oklab_dist_sq(lab, items[c][2]) for c in chosen)
+            score = min_d * (1.0 + 0.15 * math.log1p(cnt))
+            if score > best_score:
+                best_score = score
+                best_i = i
+        if best_i < 0:
+            break
+        chosen.append(best_i)
+
+    centroids: List[Tuple[float, float, float]] = [items[i][2] for i in chosen]
+    pinned = 2 if brightest_idx != darkest_idx else 1
+
+    # Deterministic frequency-weighted OKLab k-means (16 iterations)
+    for _ in range(16):
+        clusters: List[List[int]] = [[] for _ in range(len(centroids))]
+        for i, (_, _, lab) in enumerate(items):
+            best_k = 0
+            best_d = _oklab_dist_sq(lab, centroids[0])
+            for k in range(1, len(centroids)):
+                d = _oklab_dist_sq(lab, centroids[k])
+                if d < best_d:
+                    best_d = d
+                    best_k = k
+            clusters[best_k].append(i)
+
+        changed = False
+        new_centroids = list(centroids)
+        for k in range(pinned, len(centroids)):
+            members = clusters[k]
+            if not members:
+                continue
+            tw = sum(items[i][1] for i in members)
+            mL = sum(items[i][2][0] * items[i][1] for i in members) / tw
+            ma = sum(items[i][2][1] * items[i][1] for i in members) / tw
+            mb = sum(items[i][2][2] * items[i][1] for i in members) / tw
+            cand = (mL, ma, mb)
+            if _oklab_dist_sq(cand, centroids[k]) > 1e-10:
+                changed = True
+            new_centroids[k] = cand
+        centroids = new_centroids
+        if not changed:
+            break
+
+    # Final assignment & snap each non-pinned centroid to its nearest actual RGB565 medoid
+    selected_c565: List[int] = [items[darkest_idx][0]]
+    seen_c565 = {items[darkest_idx][0]}
+    if brightest_idx != darkest_idx:
+        selected_c565.append(items[brightest_idx][0])
+        seen_c565.add(items[brightest_idx][0])
+
+    for k in range(pinned, len(centroids)):
+        best_i = min(
+            (i for i in range(len(items)) if items[i][0] not in seen_c565),
+            key=lambda i: (_oklab_dist_sq(items[i][2], centroids[k]), -items[i][1], items[i][0]),
+            default=-1,
+        )
+        if best_i >= 0:
+            c = items[best_i][0]
+            selected_c565.append(c)
+            seen_c565.add(c)
+
+    # Sort selected exact RGB565 colors by OKLab lightness ascending
+    selected_c565.sort(key=lambda c: (rgb_to_oklab(*rgb565_to_rgb8(c))[0], c))
+    bank = [0] + selected_c565
+    while len(bank) < 16:
+        bank.append(0)
+    return bank, {
+        "mode": "oklab_kmeans",
+        "unique_rgb8": len(unique_rgb8),
+        "unique_rgb565": len(items),
+        "used_slots": len(selected_c565),
+    }
+
+
 class OKLabPaletteMapper:
     """Fast pure-Python OKLab nearest-color matcher with per-bank memoization."""
 
     def __init__(self, palettes_json_path: Path) -> None:
         raw = json.loads(palettes_json_path.read_text(encoding="utf-8"))
+        self.raw_json = raw
         self.banks_rgb: List[List[Tuple[int, int, int]]] = []
         self.banks_oklab: List[List[Tuple[float, float, float]]] = []
         for bank in raw["banks"]:
             rgbs = [rgb565_to_rgb8(int(v, 16)) for v in bank["rgb565"]]
             self.banks_rgb.append(rgbs)
             self.banks_oklab.append([rgb_to_oklab(*c) for c in rgbs])
-        self._cache: Dict[Tuple[int, bool, int, int, int], int] = {}
+        self._cache: Dict[Tuple[int, bool, Optional[Tuple[int, ...]], int, int, int], int] = {}
+
+    def set_bank(self, bank_id: int, rgb565_list: Sequence[int]) -> None:
+        if len(rgb565_list) != 16:
+            raise ValueError(f"Palette bank must have 16 entries, got {len(rgb565_list)}")
+        rgbs = [rgb565_to_rgb8(v) for v in rgb565_list]
+        labs = [rgb_to_oklab(*c) for c in rgbs]
+        while len(self.banks_rgb) <= bank_id:
+            self.banks_rgb.append([(0, 0, 0)] * 16)
+            self.banks_oklab.append([(0.0, 0.0, 0.0)] * 16)
+        self.banks_rgb[bank_id] = rgbs
+        self.banks_oklab[bank_id] = labs
+        self._cache.clear()
 
     def map_pixel(
         self,
@@ -287,8 +469,15 @@ def resample_frames(frames: Sequence[Image.Image], count: int) -> List[Image.Ima
     return out
 
 
-def add_gem_glint_bob_frames(base_idx: List[int], w: int, h: int, frame_count: int = 8) -> List[List[int]]:
-    """Generate gentle 1px vertical bob + diagonal specular Index 15 twinkle sweep."""
+def add_gem_glint_bob_frames(
+    base_idx: List[int],
+    w: int,
+    h: int,
+    frame_count: int = 8,
+    glint_idx: int = 15,
+    glint_min_idx: int = 9,
+) -> List[List[int]]:
+    """Generate gentle 1px vertical bob + diagonal specular twinkle sweep."""
     frames: List[List[int]] = []
     bob_seq = [0, 0, -1, -1, -1, 0, 0, 0]
     for fi in range(frame_count):
@@ -309,8 +498,8 @@ def add_gem_glint_bob_frames(base_idx: List[int], w: int, h: int, frame_count: i
                 for x in range(w):
                     if f[y * w + x] != 0 and abs((x + y) - diag) == 0 and x < w - 2 and y > 1:
                         # Only brighten already-bright pixels
-                        if f[y * w + x] >= 9:
-                            f[y * w + x] = 15
+                        if f[y * w + x] >= glint_min_idx:
+                            f[y * w + x] = glint_idx
         frames.append(f)
     return frames
 
@@ -402,12 +591,55 @@ def build_audit_sheet(entries: Sequence[Tuple[str, Image.Image, Image.Image, str
 
 
 def main() -> int:
+    parser = argparse.ArgumentParser(
+        description="Zaid Asim deterministic asset ingestion & OKLab/exact-color transcoder"
+    )
+    parser.add_argument(
+        "--exact-palettes",
+        action="store_true",
+        help="Build dedicated per-asset 16-color banks (1:1 exact if <=15 colors, else OKLab k-means) starting at bank 26+",
+    )
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Report palette preservation stats without overwriting tier1_16px/, master_palettes.json, or manifest.json",
+    )
+    args = parser.parse_args()
+
     mapper = OKLabPaletteMapper(PALETTES_JSON)
     manifest = json.loads(MANIFEST_JSON.read_text(encoding="utf-8"))
     by_name: Dict[str, dict] = {a["name"]: a for a in manifest["assets"]}
 
-    OUT_DIR.mkdir(parents=True, exist_ok=True)
-    AUDIT_DIR.mkdir(parents=True, exist_ok=True)
+    if not args.dry_run:
+        OUT_DIR.mkdir(parents=True, exist_ok=True)
+        AUDIT_DIR.mkdir(parents=True, exist_ok=True)
+
+    # Preserve sacred master banks 0..25 intact
+    master_banks = list(mapper.raw_json["banks"][:MASTER_BANK_COUNT])
+    next_bank_id = MASTER_BANK_COUNT
+    per_asset_banks: List[dict] = []
+
+    def allocate_exact_bank(
+        name: str,
+        images: Sequence[Image.Image],
+        force_opaque: bool = False,
+    ) -> Tuple[int, Dict[str, object]]:
+        nonlocal next_bank_id
+        if next_bank_id >= MAX_PALETTE_BANKS:
+            raise RuntimeError(f"Exceeded MAX_PALETTE_BANKS ({MAX_PALETTE_BANKS})")
+        bank_vals, info = extract_exact_or_kmeans_palette(images, max_colors=15, force_opaque=force_opaque)
+        bank_id = next_bank_id
+        next_bank_id += 1
+        mapper.set_bank(bank_id, bank_vals)
+        per_asset_banks.append(
+            {
+                "id": bank_id,
+                "name": name,
+                "hex": [rgb565_to_hex(v) for v in bank_vals],
+                "rgb565": [f"0x{v:04X}" for v in bank_vals],
+            }
+        )
+        return bank_id, info
 
     lg = RAW_ROOT / "Lantern_Gate_Free_v3.4" / "Lantern_Gate_Free" / "2D_TopDown"
     slime_dir = (
@@ -441,12 +673,26 @@ def main() -> int:
         allowed_indices: Optional[Sequence[int]] = None,
         custom_idx_frames: Optional[List[List[int]]] = None,
         note: str = "",
+        exact_pal_override: Optional[Tuple[int, Dict[str, object]]] = None,
     ) -> None:
         spec = by_name[name]
         w = spec["width_px"]
         h = spec["height_px"]
         fc = spec["frame_count"]
         pal_id = spec["default_palette"]
+        pal_info: Optional[Dict[str, object]] = None
+        use_avoid_outline = avoid_outline
+        use_allowed = allowed_indices
+
+        if args.exact_palettes:
+            if exact_pal_override is not None:
+                pal_id, pal_info = exact_pal_override
+            elif target_frames_rgba:
+                pal_id, pal_info = allocate_exact_bank(name, target_frames_rgba, force_opaque=force_opaque)
+            spec["default_palette"] = pal_id
+            # Dedicated per-asset banks can use every allocated slot directly without master-bank hue restrictions
+            use_avoid_outline = False
+            use_allowed = None
 
         if custom_idx_frames is not None:
             idx_frames = custom_idx_frames
@@ -456,9 +702,9 @@ def main() -> int:
             idx_frames = [
                 mapper.quantize_image(
                     im, pal_id,
-                    avoid_outline=avoid_outline,
+                    avoid_outline=use_avoid_outline,
                     force_opaque=force_opaque,
-                    allowed_indices=allowed_indices,
+                    allowed_indices=use_allowed,
                 )
                 for im in target_frames_rgba
             ]
@@ -466,19 +712,28 @@ def main() -> int:
         if len(idx_frames) != fc:
             raise ValueError(f"{name}: idx frame count {len(idx_frames)} != manifest {fc}")
 
-        idx_path = REPO_ROOT / spec["idx_file"]
-        png_path = REPO_ROOT / spec["png_file"]
-        write_idx4(idx_path, w, h, idx_frames)
-
         rgba_frames = [mapper.indices_to_rgba(f, w, h, pal_id) for f in idx_frames]
-        write_strip_png(png_path, rgba_frames)
+        if not args.dry_run:
+            idx_path = REPO_ROOT / spec["idx_file"]
+            png_path = REPO_ROOT / spec["png_file"]
+            write_idx4(idx_path, w, h, idx_frames)
+            write_strip_png(png_path, rgba_frames)
 
+        pal_summary = ""
+        if pal_info is not None:
+            pal_summary = (
+                f"[{pal_info['mode']} "
+                f"rgb8={pal_info['unique_rgb8']} "
+                f"rgb565={pal_info['unique_rgb565']} "
+                f"slots={pal_info['used_slots']}/15] "
+            )
         meta = f"{w}x{h} x{fc}f | PAL={pal_id} | anchor=({spec['anchor_x']},{spec['anchor_y']})"
         if note:
             meta += f" | {note}"
         audit_entries.append((name, src_preview, rgba_frames[0], meta))
         ingested_names.append(name)
-        print(f"[OK] {name:<20s} {w:2d}x{h:2d} x{fc:2d}f  PAL={pal_id:2d}  {note}")
+        tag = "[DRY]" if args.dry_run else "[OK] "
+        print(f"{tag} {name:<20s} {w:2d}x{h:2d} x{fc:2d}f  PAL={pal_id:3d}  {pal_summary}{note}")
 
     # 1. Signpost (fixes opaque background bug — now crisp transparent Index 0!)
     p_sign = lg / "objects" / "16" / "signpost.png"
@@ -563,9 +818,19 @@ def main() -> int:
     p_sand = lg / "tiles" / "16" / "floor_dirt_2.png"
     assert_safe_source(p_sand)
     im_sand = Image.open(p_sand).convert("RGBA")
-    sand_base = mapper.quantize_image(im_sand, by_name["tile_dung_sandstone"]["default_palette"], avoid_outline=True, force_opaque=True)
+    if args.exact_palettes:
+        sand_pal_pair = allocate_exact_bank("tile_dung_sandstone", [im_sand], force_opaque=True)
+        sand_base = mapper.quantize_image(im_sand, sand_pal_pair[0], avoid_outline=False, force_opaque=True)
+    else:
+        sand_pal_pair = None
+        sand_base = mapper.quantize_image(im_sand, by_name["tile_dung_sandstone"]["default_palette"], avoid_outline=True, force_opaque=True)
     sand_frames = add_crack_damage_frames(sand_base, 16, 16)
-    commit_asset("tile_dung_sandstone", im_sand, [], custom_idx_frames=sand_frames, note="floor_dirt_2 + cracks")
+    commit_asset(
+        "tile_dung_sandstone", im_sand, [],
+        custom_idx_frames=sand_frames,
+        exact_pal_override=sand_pal_pair,
+        note="floor_dirt_2 + cracks",
+    )
 
     # 10. Mob: Slime (12 frames, 16x16, anchor (8,14), 1:1 crop skipping stray top bubbles so face stays crisp!)
     slime_idle = load_strip_cells(slime_dir / "Slime1_Idle_without_shadow.png", 64, 64, row=0)
@@ -614,15 +879,52 @@ def main() -> int:
         p = lg / "items" / "16" / fname
         assert_safe_source(p)
         im = Image.open(p).convert("RGBA")
-        base_idx = mapper.quantize_image(im, by_name[name]["default_palette"])
-        frames = add_gem_glint_bob_frames(base_idx, 16, 16, 8)
-        commit_asset(name, im, [], custom_idx_frames=frames, note=f"{fname} +8f bob/glint")
+        if args.exact_palettes:
+            loot_pal_pair = allocate_exact_bank(name, [im], force_opaque=False)
+            used_slots = int(loot_pal_pair[1]["used_slots"])
+            base_idx = mapper.quantize_image(im, loot_pal_pair[0])
+            glint_idx = max(1, used_slots)
+            glint_min = max(1, used_slots - max(1, used_slots // 2))
+            frames = add_gem_glint_bob_frames(base_idx, 16, 16, 8, glint_idx=glint_idx, glint_min_idx=glint_min)
+        else:
+            loot_pal_pair = None
+            base_idx = mapper.quantize_image(im, by_name[name]["default_palette"])
+            frames = add_gem_glint_bob_frames(base_idx, 16, 16, 8)
+        commit_asset(
+            name, im, [],
+            custom_idx_frames=frames,
+            exact_pal_override=loot_pal_pair,
+            note=f"{fname} +8f bob/glint",
+        )
+
+    if args.exact_palettes and not args.dry_run:
+        combined_banks = master_banks + per_asset_banks
+        out_pal_json = dict(mapper.raw_json)
+        out_pal_json["bank_count"] = len(combined_banks)
+        out_pal_json["banks"] = combined_banks
+        PALETTES_JSON.write_text(json.dumps(out_pal_json, indent=2) + "\n", encoding="utf-8")
+
+        manifest["palette_count"] = len(combined_banks)
+        MANIFEST_JSON.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+        print(
+            f"\n[PALETTES] Wrote {len(combined_banks)} total banks "
+            f"(master 0..{MASTER_BANK_COUNT - 1} preserved + {len(per_asset_banks)} per-asset banks) "
+            f"-> {PALETTES_JSON} & {MANIFEST_JSON}"
+        )
+
+    if args.dry_run:
+        print(
+            f"\n[DRY-RUN] Verified {len(ingested_names)} assets "
+            f"(would allocate {len(per_asset_banks)} banks: {MASTER_BANK_COUNT}..{next_bank_id - 1} "
+            f"if --exact-palettes is run without --dry-run). Zero files modified."
+        )
+        return 0
 
     # Generate side-by-side 8x audit PNG
     audit_path = AUDIT_DIR / "original_vs_c99_4bpp_8x.png"
     build_audit_sheet(audit_entries, audit_path)
     print(f"\n[AUDIT] Saved {len(audit_entries)} side-by-side comparisons -> {audit_path}")
-    print(f"[DONE] Ingested {len(ingested_names)} Tier 1 assets with OKLab RGB565 quantization.")
+    print(f"[DONE] Ingested {len(ingested_names)} Tier 1 assets with {'exact/OKLab per-asset' if args.exact_palettes else 'OKLab master'} RGB565 palettes.")
     return 0
 
 
