@@ -828,6 +828,13 @@ static void sim_damage_player(EngineContext *ctx, uint8_t player_idx, uint8_t ra
 
     /* Armor trims minor mob dmg; Stalkers stay intimidating but fair */
     armor_red = (uint8_t)(prof->armor_tier - 1U);
+    if (prof->active_soup == 3U && prof->soup_charges > 0U) {
+        armor_red = (uint8_t)(armor_red + 1U);
+        prof->soup_charges--;
+        if (prof->soup_charges == 0U) {
+            prof->active_soup = 0U;
+        }
+    }
     if (is_stalker) {
         if (dmg > 2U && armor_red >= 2U) {
             dmg = (uint8_t)(dmg - 1U);
@@ -1026,21 +1033,46 @@ static bool sim_try_interact_tile_or_npc(EngineContext *ctx, uint8_t player_idx)
             return true;
         }
         if (ftid == TILE_BARREL) {
-            if ((p->actor_flags & AFLAG_HIDDEN) != 0U) {
-                p->actor_flags = (uint8_t)(p->actor_flags & ~AFLAG_HIDDEN);
-                sim_open_dialogue(ctx, "You slip back out of the barrel.");
-            } else {
-                uint8_t k;
-                p->actor_flags |= AFLAG_HIDDEN;
-                for (k = 0U; k < MAX_ENEMIES; k++) {
-                    Actor *en = &ctx->enemies[k];
-                    if ((en->actor_flags & AFLAG_ACTIVE) != 0U && en->kind == ACTOR_STALKER &&
-                        en->owner_id == player_idx) {
-                        en->owner_id = 0xFFU;
-                        sim_set_ai_state(en, AI_PATROL);
-                    }
+            uint8_t k;
+            p->actor_flags |= AFLAG_HIDDEN;
+            for (k = 0U; k < MAX_ENEMIES; k++) {
+                Actor *en = &ctx->enemies[k];
+                if ((en->actor_flags & AFLAG_ACTIVE) != 0U && en->kind == ACTOR_STALKER &&
+                    en->owner_id == player_idx) {
+                    en->owner_id = 0xFFU;
+                    sim_set_ai_state(en, AI_PATROL);
                 }
-                sim_open_dialogue(ctx, "Hidden in oak barrel. Rest safely; press A or move to exit.");
+            }
+            ctx->barrel_cursor     = 0U;
+            ctx->barrel_player_idx = player_idx;
+            ctx->barrel_anim_timer = 18U;
+            ctx->barrel_anim_dir   = 1U;
+            ctx->barrel_tx         = fx;
+            ctx->barrel_ty         = fy;
+            ctx->app_mode          = APP_MODE_BARREL;
+            sim_emit_audio(ctx, AUD_CMD_UI_FEEDBACK, SFX_UI_CONFIRM, 0U, 0U, 0U);
+            return true;
+        }
+        if (ftid == TILE_BARN) {
+            sim_open_dialogue(ctx, "A warm timber barn. Sheep and livestock graze outside.");
+            sim_emit_audio(ctx, AUD_CMD_UI_FEEDBACK, SFX_UI_CONFIRM, 0U, 0U, 0U);
+            return true;
+        }
+        if (ftid == TILE_SIGNPOST) {
+            if (p->room_id == ROOM_ID_VILLAGE) {
+                if (fy < 22) {
+                    sim_open_dialogue(ctx, "N: Ancient Temple & Dungeon  |  W: Forge & Tailor  |  E: Gym");
+                } else if (fy > 35) {
+                    sim_open_dialogue(ctx, "E: Community Center  |  W: Barns & Pasture  |  N: Market Plaza");
+                } else {
+                    sim_open_dialogue(ctx, "S: River Fishing & Homes  |  W: Traveling Wagon  |  E: Barns");
+                }
+            } else if (p->room_id == ROOM_ID_GYM) {
+                sim_open_dialogue(ctx, "Village Gym: Defeat 5 Guardians! Clear fast for a high score.");
+            } else if (p->room_id == ROOM_ID_COMMUNITY) {
+                sim_open_dialogue(ctx, "Community Hall: Gather with villagers and plan your delve.");
+            } else {
+                sim_open_dialogue(ctx, "Carved stone sign: Explore carefully and watch for Stalkers.");
             }
             sim_emit_audio(ctx, AUD_CMD_UI_FEEDBACK, SFX_UI_CONFIRM, 0U, 0U, 0U);
             return true;
@@ -1141,7 +1173,7 @@ static bool sim_enemy_in_front_arc(const EngineContext *ctx, const Actor *p) {
         const Actor *e = &ctx->enemies[i];
         bool is_bat;
         if ((e->actor_flags & AFLAG_ACTIVE) == 0U || e->room_id != p->room_id ||
-            e->kind == ACTOR_MINER) {
+            e->kind == ACTOR_MINER || e->kind == ACTOR_ANIMAL) {
             continue;
         }
         is_bat = (e->kind == ACTOR_MOB && sim_ai_subtype(e) == MOB_BAT);
@@ -1180,7 +1212,7 @@ static void sim_try_sword_hit_enemies(EngineContext *ctx, uint8_t player_idx, ui
         bool in_arc;
         bool is_bat;
         if ((e->actor_flags & AFLAG_ACTIVE) == 0U || e->room_id != p->room_id ||
-            e->kind == ACTOR_MINER) {
+            e->kind == ACTOR_MINER || e->kind == ACTOR_ANIMAL) {
             continue;
         }
         is_bat = (e->kind == ACTOR_MOB && sim_ai_subtype(e) == MOB_BAT);
@@ -1264,7 +1296,12 @@ static void sim_try_sword_hit_enemies(EngineContext *ctx, uint8_t player_idx, ui
             uint8_t sub = sim_ai_subtype(e);
             uint16_t gems = 10U;
             if (e->kind == ACTOR_BOSS) {
-                char msg[96];
+                char msg[128];
+                uint16_t secs = (uint16_t)(ctx->gym_fight_ticks / 60U);
+                uint16_t tenths = (uint16_t)(((ctx->gym_fight_ticks % 60U) * 10U) / 60U);
+                uint16_t score = (secs < 100U) ? (uint16_t)((100U - secs) * 25U + (uint16_t)sub * 200U) : 250U;
+                ctx->gym_score = score;
+                ctx->gym_fight_ticks = 0U;
                 sim_add_gems(ctx, player_idx, 100U);
                 if (ctx->profiles[player_idx].gym_rank < 4U) {
                     ctx->profiles[player_idx].gym_rank++;
@@ -1272,7 +1309,13 @@ static void sim_try_sword_hit_enemies(EngineContext *ctx, uint8_t player_idx, ui
                 p->hp = p->max_hp;
                 sim_emit_audio(ctx, AUD_CMD_TRIGGER_FANFARE, 3U, 0U, 0U, 0U);
                 sim_copy_str(msg, sizeof(msg), k_boss_names[sub % 5U]);
-                sim_append_str(msg, sizeof(msg), " defeated! +100 Gems.");
+                sim_append_str(msg, sizeof(msg), " KO! ");
+                sim_append_u32(msg, sizeof(msg), secs);
+                sim_append_str(msg, sizeof(msg), ".");
+                sim_append_u32(msg, sizeof(msg), tenths);
+                sim_append_str(msg, sizeof(msg), "s Score:");
+                sim_append_u32(msg, sizeof(msg), score);
+                sim_append_str(msg, sizeof(msg), " HP Full!");
                 sim_open_dialogue(ctx, msg);
             } else if (e->kind == ACTOR_STALKER) {
                 gems = 60U;
@@ -1457,14 +1500,19 @@ static void sim_try_start_step(EngineContext *ctx, Actor *a, uint8_t dir, bool i
         return;
     }
 
-    /* Handle bridge deck entry/exit elevation transition cleanly */
+    /* Handle bridge deck entry/exit elevation transition cleanly (N/S ramps ONLY — no sideways railing drop!) */
     cur_bridge = sim_find_bridge_at(map, a->tile_x, a->tile_y);
     dst_bridge = sim_find_bridge_at(map, nx, ny);
-    if (dst_bridge != NULL && a->elevation_z != dst_bridge->upper_z) {
-        if (!sim_check_tile_collision(ctx, a->room_id, nx, ny, dst_bridge->upper_z)) {
-            next_z = dst_bridge->upper_z;
+    if (dst_bridge != NULL && cur_bridge == NULL && a->elevation_z != dst_bridge->upper_z) {
+        if (dir == DIR_NORTH || dir == DIR_SOUTH) {
+            if (!sim_check_tile_collision(ctx, a->room_id, nx, ny, dst_bridge->upper_z)) {
+                next_z = dst_bridge->upper_z;
+            }
         }
     } else if (cur_bridge != NULL && dst_bridge == NULL && a->elevation_z == cur_bridge->upper_z) {
+        if (dir == DIR_EAST || dir == DIR_WEST) {
+            return; /* Block walking sideways through the bridge railing! */
+        }
         if (!sim_check_tile_collision(ctx, a->room_id, nx, ny, cur_bridge->lower_z)) {
             next_z = cur_bridge->lower_z;
         }
@@ -2063,6 +2111,31 @@ static void sim_update_enemies(EngineContext *ctx) {
             continue;
         }
 
+        /* PEACEFUL ROAMING VILLAGE FARM ANIMALS (zero combat, zero shop) */
+        if (e->kind == ACTOR_ANIMAL) {
+            if (e->step_progress == 0U &&
+                (ctx->sim_tick_count % 56U) == ((uint32_t)i * 13U % 56U)) {
+                uint32_t ah = sim_hash_u32(ctx->sim_tick_count + (uint32_t)i * 37U);
+                if ((ah & 3U) != 0U) {
+                    uint8_t ad = (uint8_t)((ah >> 2) & 3U);
+                    int16_t nx = (int16_t)(e->tile_x + k_dir_dx[ad]);
+                    int16_t ny = (int16_t)(e->tile_y + k_dir_dy[ad]);
+                    if (nx >= 12 && nx <= 54 && ny >= 18 && ny <= 52) {
+                        uint16_t ntid = sim_effective_tile_id(map, room, nx, ny);
+                        if (ntid == TILE_GRASS || ntid == TILE_GRASS_TALL ||
+                            ntid == TILE_FLOWER || ntid == TILE_PATH ||
+                            ntid == TILE_COBBLESTONE) {
+                            sim_try_start_step(ctx, e, ad, false);
+                            if (e->step_progress > 0U) {
+                                e->step_speed = 10U; /* calm unhurried stroll */
+                            }
+                        }
+                    }
+                }
+            }
+            continue;
+        }
+
         /* Damage any living unhidden player on same tile/elevation */
         {
             uint8_t p_idx;
@@ -2535,6 +2608,34 @@ static void sim_update_npcs(EngineContext *ctx) {
             uint8_t dir = sim_dir_toward(n->tile_x, n->tile_y, n->target_x, n->target_y);
             sim_try_start_step(ctx, n, dir, false);
             n->step_speed = STEP_SPEED_PATROL;
+        } else {
+            /* Gentle living idle breathing & natural head-turning */
+            uint8_t pi;
+            bool looked = false;
+            n->state = STATE_IDLE;
+            n->anim_phase = (uint8_t)(n->anim_phase + 2U);
+            for (pi = 0U; pi < ctx->local_players; pi++) {
+                const Actor *pl = &ctx->players[pi];
+                if ((pl->actor_flags & AFLAG_ACTIVE) != 0U && pl->room_id == n->room_id &&
+                    sim_manhattan(n->tile_x, n->tile_y, pl->tile_x, pl->tile_y) <= 3U) {
+                    n->facing_dir = sim_dir_toward(n->tile_x, n->tile_y, pl->tile_x, pl->tile_y);
+                    looked = true;
+                    break;
+                }
+            }
+            /* Active daily Village errands: stroll between Market, Forge, Soup, River, Barns & Hall */
+            if (!looked && n->room_id == ROOM_ID_VILLAGE && i >= 4U &&
+                ((ctx->sim_tick_count + (uint32_t)i * 89U) % 240U) == 0U) {
+                static const struct { int16_t x; int16_t y; } k_errands[8] = {
+                    { 31, 22 }, { 28, 25 }, { 34, 25 }, { 22, 22 },
+                    { 38, 22 }, { 31, 29 }, { 25, 29 }, { 37, 29 }
+                };
+                uint32_t pick = sim_hash_u32(ctx->sim_tick_count + (uint32_t)i * 53U) & 7U;
+                n->target_x = k_errands[pick].x;
+                n->target_y = k_errands[pick].y;
+            } else if (!looked && ((ctx->sim_tick_count + (uint32_t)i * 41U) % 150U) == 0U) {
+                n->facing_dir = (uint8_t)(sim_hash_u32(ctx->sim_tick_count + (uint32_t)i * 29U) & 3U);
+            }
         }
     }
 }
@@ -3076,6 +3177,76 @@ static void sim_tick_fishing(EngineContext *ctx) {
     }
 }
 
+static void sim_tick_barrel(EngineContext *ctx) {
+    PlayerInputState *in = &ctx->inputs[0];
+    uint8_t pidx = (ctx->barrel_player_idx < ctx->local_players) ? ctx->barrel_player_idx : 0U;
+    Actor *p = &ctx->players[pidx];
+
+    /* Note: world clock PAUSES inside barrel! Only animation & global 30s heal timer advance. */
+    if (ctx->barrel_anim_timer > 0U) {
+        ctx->barrel_anim_timer--;
+    }
+    if (ctx->barrel_heal_cd > 0U) {
+        ctx->barrel_heal_cd--;
+    }
+
+    if (input_just_pressed(in, BTN_UP)) {
+        ctx->barrel_cursor = (uint8_t)((ctx->barrel_cursor + 2U) % 3U);
+        sim_emit_audio(ctx, AUD_CMD_UI_FEEDBACK, SFX_UI_CURSOR, 0U, 0U, 0U);
+        return;
+    }
+    if (input_just_pressed(in, BTN_DOWN)) {
+        ctx->barrel_cursor = (uint8_t)((ctx->barrel_cursor + 1U) % 3U);
+        sim_emit_audio(ctx, AUD_CMD_UI_FEEDBACK, SFX_UI_CURSOR, 0U, 0U, 0U);
+        return;
+    }
+    if (input_just_pressed(in, BTN_B) || input_just_pressed(in, BTN_START)) {
+        p->actor_flags = (uint8_t)(p->actor_flags & ~AFLAG_HIDDEN);
+        ctx->barrel_anim_timer = 18U;
+        ctx->barrel_anim_dir   = 2U;
+        ctx->app_mode          = APP_MODE_PLAY;
+        sim_emit_audio(ctx, AUD_CMD_UI_FEEDBACK, SFX_UI_CANCEL, 0U, 0U, 0U);
+        return;
+    }
+    if (!input_just_pressed(in, BTN_A)) {
+        return;
+    }
+
+    if (ctx->barrel_cursor == 0U) {
+        /* Option 0: Rest for +1 Heart (global 30s / 1800-tick cooldown across ALL barrels) */
+        if (ctx->barrel_heal_cd == 0U) {
+            if (p->hp < p->max_hp) {
+                uint8_t next_hp = (uint8_t)(p->hp + 2U); /* strictly 1 full heart */
+                p->hp = (next_hp > p->max_hp) ? p->max_hp : next_hp;
+                ctx->barrel_heal_cd = 1800U; /* 30.0 s at 60 Hz across ALL barrels */
+                ctx->save_dirty = 1U;
+                sim_emit_audio(ctx, AUD_CMD_PLAY_SFX, SFX_GEM_PICKUP, 128U, 210U, 0U);
+            } else {
+                sim_emit_audio(ctx, AUD_CMD_UI_FEEDBACK, SFX_UI_CONFIRM, 0U, 0U, 0U);
+            }
+        } else {
+            sim_emit_audio(ctx, AUD_CMD_UI_FEEDBACK, SFX_UI_CANCEL, 0U, 0U, 0U);
+        }
+    } else if (ctx->barrel_cursor == 1U) {
+        /* Option 1: Use healing tonic (15g) immediately without waiting 30s */
+        if (p->hp < p->max_hp && sim_spend_gems(ctx, pidx, 15U)) {
+            uint8_t next_hp = (uint8_t)(p->hp + 6U); /* +3 hearts */
+            p->hp = (next_hp > p->max_hp) ? p->max_hp : next_hp;
+            ctx->save_dirty = 1U;
+            sim_emit_audio(ctx, AUD_CMD_PLAY_SFX, SFX_GEM_PICKUP, 128U, 225U, 0U);
+        } else {
+            sim_emit_audio(ctx, AUD_CMD_UI_FEEDBACK, SFX_UI_CANCEL, 0U, 0U, 0U);
+        }
+    } else {
+        /* Option 2: Exit barrel with lid-open animation */
+        p->actor_flags = (uint8_t)(p->actor_flags & ~AFLAG_HIDDEN);
+        ctx->barrel_anim_timer = 18U;
+        ctx->barrel_anim_dir   = 2U;
+        ctx->app_mode          = APP_MODE_PLAY;
+        sim_emit_audio(ctx, AUD_CMD_UI_FEEDBACK, SFX_UI_CONFIRM, 0U, 0U, 0U);
+    }
+}
+
 /* =========================================================================
  * Public API Implementation
  * ========================================================================= */
@@ -3148,6 +3319,45 @@ bool engine_init(
                                (int16_t)(vmap != NULL ? vmap->spawn_y : 8U),
                                vmap != NULL ? vmap->spawn_z : 0U,
                                DIR_SOUTH);
+    }
+
+    /* Spawn 12 peaceful roaming Village farm animals (Sheep, Bull, Rooster, Chick, Piglet — NO animal shop!) */
+    {
+        static const struct { uint8_t sub; int16_t x; int16_t y; uint8_t dir; } k_animals[12] = {
+            { ANIMAL_SHEEP,   24, 24, DIR_EAST  },
+            { ANIMAL_SHEEP,   27, 22, DIR_SOUTH },
+            { ANIMAL_SHEEP,   47, 26, DIR_WEST  },
+            { ANIMAL_SHEEP,   19, 46, DIR_EAST  },
+            { ANIMAL_BULL,    48, 28, DIR_SOUTH },
+            { ANIMAL_BULL,    16, 47, DIR_EAST  },
+            { ANIMAL_ROOSTER, 35, 22, DIR_WEST  },
+            { ANIMAL_ROOSTER, 21, 45, DIR_EAST  },
+            { ANIMAL_CHICK,   34, 23, DIR_SOUTH },
+            { ANIMAL_CHICK,   22, 46, DIR_WEST  },
+            { ANIMAL_PIGLET,  45, 27, DIR_SOUTH },
+            { ANIMAL_PIGLET,  18, 44, DIR_EAST  }
+        };
+        uint8_t ai;
+        for (ai = 0U; ai < 12U; ai++) {
+            uint8_t slot = (uint8_t)(MAX_ENEMIES - 12U + ai);
+            Actor *an = &ctx->enemies[slot];
+            memset(an, 0, sizeof(*an));
+            an->entity_id   = (uint16_t)(600U + ai);
+            an->kind        = ACTOR_ANIMAL;
+            an->room_id     = ROOM_ID_VILLAGE;
+            an->elevation_z = 0U;
+            an->tile_x      = k_animals[ai].x;
+            an->tile_y      = k_animals[ai].y;
+            an->prev_tile_x = an->tile_x;
+            an->prev_tile_y = an->tile_y;
+            an->facing_dir  = k_animals[ai].dir;
+            an->hp          = 1U;
+            an->max_hp      = 1U;
+            an->owner_id    = 0xFFU;
+            an->revive_target = 0xFFU;
+            an->actor_flags = AFLAG_ACTIVE;
+            sim_set_ai(an, AI_PATROL, k_animals[ai].sub);
+        }
     }
 
     ctx->renderer   = renderer;
@@ -3715,6 +3925,16 @@ void sim_tick_60hz(EngineContext *ctx) {
         sim_tick_fishing(ctx);
         return;
     }
+    if (ctx->app_mode == APP_MODE_BARREL) {
+        sim_tick_barrel(ctx);
+        return;
+    }
+    if (ctx->barrel_anim_timer > 0U) {
+        ctx->barrel_anim_timer--;
+    }
+    if (ctx->barrel_heal_cd > 0U) {
+        ctx->barrel_heal_cd--;
+    }
 
     /* Active dialogue: silent reveal (zero talking blips) */
     if (ctx->dialogue.active != 0U) {
@@ -3754,6 +3974,19 @@ void sim_tick_60hz(EngineContext *ctx) {
     sim_update_npcs(ctx);
     sim_update_world_entities(ctx);
     sim_update_music_bed(ctx);
+    if (ctx->players[0].room_id == ROOM_ID_GYM) {
+        uint8_t bi;
+        for (bi = 0U; bi < MAX_ENEMIES; bi++) {
+            if ((ctx->enemies[bi].actor_flags & AFLAG_ACTIVE) != 0U &&
+                ctx->enemies[bi].kind == ACTOR_BOSS &&
+                ctx->enemies[bi].room_id == ROOM_ID_GYM) {
+                if (ctx->gym_fight_ticks < 65000U) {
+                    ctx->gym_fight_ticks++;
+                }
+                break;
+            }
+        }
+    }
 
     if (ctx->noise_timer > 0U) {
         ctx->noise_timer--;

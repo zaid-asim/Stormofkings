@@ -70,6 +70,7 @@ TILE_ENUM = [
     "TILE_BED",
     "TILE_WAGON",
     "TILE_WOOD_FLOOR",
+    "TILE_BARN",
 ]
 TILE_ID_MAP = {name: idx for idx, name in enumerate(TILE_ENUM)}
 
@@ -188,6 +189,7 @@ TILE_DEFS: Dict[str, Tuple[str, int, int, int, int, str, int]] = {
     "TILE_BED": ("TMAT_SOLID", TMAT_SOLID, 0, 1, 0, "DIR_NONE", 0),
     "TILE_WAGON": ("TMAT_SOLID", TMAT_SOLID, 0, 1, 0, "DIR_NONE", 0),
     "TILE_WOOD_FLOOR": ("0U", 0, 0, 1, 0, "DIR_NONE", 0),
+    "TILE_BARN": ("TMAT_SOLID", TMAT_SOLID, 0, 1, 0, "DIR_NONE", 0),
 }
 
 

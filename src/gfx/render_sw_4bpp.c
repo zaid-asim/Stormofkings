@@ -181,7 +181,7 @@ static const uint16_t k_skin_ramps[6][3] = {
 
 /* Indices 5..8: 16 swappable tunic ramps */
 static const uint16_t k_tunic_ramps[16][4] = {
-    { RSW_RGB( 28,  76,  56), RSW_RGB( 48, 118,  72), RSW_RGB( 84, 162,  92), RSW_RGB(134, 202, 116) }, /* 0 Forest Green */
+    { RSW_RGB( 24,  38,  66), RSW_RGB( 34,  62, 114), RSW_RGB( 58, 102, 174), RSW_RGB(112, 164, 232) }, /* 0 Storm Navy (v8 Hero) */
     { RSW_RGB( 92,  26,  38), RSW_RGB(146,  40,  48), RSW_RGB(194,  68,  62), RSW_RGB(232, 116,  92) }, /* 1 Crimson */
     { RSW_RGB( 26,  46, 104), RSW_RGB( 42,  78, 158), RSW_RGB( 72, 122, 204), RSW_RGB(124, 172, 232) }, /* 2 Royal Cobalt */
     { RSW_RGB( 42,  36,  48), RSW_RGB( 74,  62,  72), RSW_RGB(166, 126,  48), RSW_RGB(232, 192,  84) }, /* 3 Obsidian Gold */
@@ -845,16 +845,18 @@ static void rsw_build_custom_palette_assets(
         out_pal[4] = k_skin_ramps[skin][2];
     }
 
-    if (tunic_r != NULL) {
-        out_pal[5] = tunic_r[0];
-        out_pal[6] = tunic_r[1];
-        out_pal[7] = tunic_r[2];
-        out_pal[8] = tunic_r[3];
-    } else {
-        out_pal[5] = k_tunic_ramps[tunic][0];
-        out_pal[6] = k_tunic_ramps[tunic][1];
-        out_pal[7] = k_tunic_ramps[tunic][2];
-        out_pal[8] = k_tunic_ramps[tunic][3];
+    if (tunic != 0U || hero_base == NULL) {
+        if (tunic_r != NULL) {
+            out_pal[5] = tunic_r[0];
+            out_pal[6] = tunic_r[1];
+            out_pal[7] = tunic_r[2];
+            out_pal[8] = tunic_r[3];
+        } else {
+            out_pal[5] = k_tunic_ramps[tunic][0];
+            out_pal[6] = k_tunic_ramps[tunic][1];
+            out_pal[7] = k_tunic_ramps[tunic][2];
+            out_pal[8] = k_tunic_ramps[tunic][3];
+        }
     }
 
     if (boots_r != NULL) {
@@ -1134,9 +1136,9 @@ static bool rsw_draw_tile_16x16_rpak(
         return true;
     }
 
-    /* Calm carved sandstone Village Gym arena floor & v8 custom pixel tiles */
+    /* Calm carved sandstone Village Gym arena floor & v8/v9 custom pixel tiles */
     if (tid == TILE_GYM_FLOOR || tid == TILE_WOOD_FLOOR || tid == TILE_LAVA ||
-        tid == TILE_BARREL || tid == TILE_BED || tid == TILE_WAGON) {
+        tid == TILE_BARREL || tid == TILE_BED || tid == TILE_WAGON || tid == TILE_BARN) {
         rsw_draw_tile_16x16(st, rect, sx, sy, tid, tx, ty, dmg, av,
                             tint_565, tint_str, lum, is_dimmed_fog);
         return true;
@@ -1530,7 +1532,7 @@ static bool rsw_draw_enemy_rpak(
     bool flip_x = (a->facing_dir == DIR_WEST);
 
     if (assets == NULL || assets->rpak_data == NULL ||
-        a->kind == ACTOR_BOSS || a->kind == ACTOR_MINER) {
+        a->kind == ACTOR_BOSS || a->kind == ACTOR_MINER || a->kind == ACTOR_ANIMAL) {
         return false;
     }
 
@@ -1800,14 +1802,21 @@ static void rsw_draw_tile_16x16(
     case TILE_WATER: {
         uint8_t step = is_dimmed_fog ? 0U : st->water_step;
         uint8_t foam_y = (uint8_t)(2U + (swell >> 6));
+        int32_t rx_shift = (int32_t)(((step * 3U) + (uint32_t)tx) & 7U);
+        uint16_t sky_ref = rsw_tint_pixel(RSW_RGB(168, 218, 242), tint_565, tint_str, lum);
         c0 = rsw_tint_pixel(k_water_cycle[step & 3U], tint_565, tint_str, lum);
         c1 = rsw_tint_pixel(k_water_cycle[(step + 1U) & 3U], tint_565, tint_str, lum);
         c2 = rsw_tint_pixel(k_water_cycle[(step + 2U) & 3U], tint_565, tint_str, lum);
         c3 = rsw_tint_pixel(k_water_cycle[3], tint_565, tint_str, lum);
         render_sw_rect_fill_clip(fb, rect, sx, sy, 16, 16, c0);
+        /* Soft upper-bank depth sheen */
+        render_sw_rect_fill_clip(fb, rect, sx, sy, 16, 4, c1);
         if (!is_dimmed_fog) {
-            render_sw_rect_fill_clip(fb, rect, sx + 2 + ((step * 2) & 3), sy + 4, 5, 1, c1);
-            render_sw_rect_fill_clip(fb, rect, sx + 8 - ((step * 2) & 3), sy + 10, 6, 1, c2);
+            /* Shimmering sky & cloud reflection bands */
+            render_sw_rect_fill_clip(fb, rect, sx + ((rx_shift) & 7), sy + 2, 6, 1, sky_ref);
+            render_sw_rect_fill_clip(fb, rect, sx + 2 + ((step * 2) & 3), sy + 6, 5, 1, c2);
+            render_sw_rect_fill_clip(fb, rect, sx + 8 - ((step * 2) & 3), sy + 11, 6, 1, sky_ref);
+            render_sw_pixel_clip(fb, rect, sx + ((tx * 5 + step * 2) & 15), sy + 9, RSW_COL_WHITE);
             if (swell > 140U && ((tx + ty) & 1) == 0) {
                 render_sw_rect_fill_clip(fb, rect, sx + 1, sy + (int32_t)foam_y, 14, 1, c3);
             }
@@ -2001,15 +2010,42 @@ static void rsw_draw_tile_16x16(
         return;
     }
 
-    case TILE_BARREL:
+    case TILE_BARREL: {
+        uint16_t out  = RSW_COL_OUTLINE_UMB;
+        uint16_t wd0  = RSW_RGB(98, 58, 30);
+        uint16_t wd1  = RSW_RGB(142, 88, 44);
+        uint16_t wd2  = RSW_RGB(184, 126, 68);
+        uint16_t iron = RSW_RGB(48, 52, 64);
+        uint16_t bolt = RSW_RGB(132, 140, 156);
+        uint16_t rim  = RSW_RGB(68, 38, 20);
         rsw_draw_tile_16x16(st, rect, sx, sy, TILE_DUNG_FLOOR, tx, ty, 0U, av, tint_565, tint_str, lum, is_dimmed_fog);
-        render_sw_rect_fill_clip(fb, rect, sx + 3, sy + 3, 10, 12, RSW_COL_OUTLINE_UMB);
-        render_sw_rect_fill_clip(fb, rect, sx + 4, sy + 4, 8, 10, RSW_RGB(142, 88, 46));
-        render_sw_rect_fill_clip(fb, rect, sx + 6, sy + 4, 2, 10, RSW_RGB(178, 118, 66));
-        render_sw_rect_fill_clip(fb, rect, sx + 3, sy + 6, 10, 2, RSW_RGB(56, 58, 68));
-        render_sw_rect_fill_clip(fb, rect, sx + 3, sy + 11, 10, 2, RSW_RGB(56, 58, 68));
-        render_sw_rect_fill_clip(fb, rect, sx + 4, sy + 3, 8, 2, RSW_RGB(108, 66, 36));
+        /* Soft cast shadow */
+        rsw_rect_blend_clip(fb, rect, sx + 2, sy + 13, 12, 3, RSW_COL_OUTLINE_IND, 130U);
+        /* Rounded barrel body silhouette (narrower top & bottom, wider belly) */
+        render_sw_rect_fill_clip(fb, rect, sx + 3, sy + 2, 10, 12, out);
+        render_sw_rect_fill_clip(fb, rect, sx + 2, sy + 4, 12, 8, out);
+        /* Staves with warm left highlight & cool right shade */
+        render_sw_rect_fill_clip(fb, rect, sx + 3, sy + 4, 2, 8, wd2);
+        render_sw_rect_fill_clip(fb, rect, sx + 5, sy + 3, 3, 10, wd2);
+        render_sw_rect_fill_clip(fb, rect, sx + 8, sy + 3, 3, 10, wd1);
+        render_sw_rect_fill_clip(fb, rect, sx + 11, sy + 4, 2, 8, wd0);
+        /* Vertical stave seams */
+        render_sw_rect_fill_clip(fb, rect, sx + 5, sy + 4, 1, 8, rim);
+        render_sw_rect_fill_clip(fb, rect, sx + 8, sy + 4, 1, 8, rim);
+        render_sw_rect_fill_clip(fb, rect, sx + 11, sy + 5, 1, 6, rim);
+        /* Curved riveted iron hoops */
+        render_sw_rect_fill_clip(fb, rect, sx + 2, sy + 5, 12, 2, iron);
+        render_sw_rect_fill_clip(fb, rect, sx + 2, sy + 10, 12, 2, iron);
+        render_sw_pixel_clip(fb, rect, sx + 4, sy + 5, bolt);
+        render_sw_pixel_clip(fb, rect, sx + 11, sy + 5, bolt);
+        render_sw_pixel_clip(fb, rect, sx + 4, sy + 10, bolt);
+        render_sw_pixel_clip(fb, rect, sx + 11, sy + 10, bolt);
+        /* Top wooden lid (closed recessed oval) */
+        render_sw_rect_fill_clip(fb, rect, sx + 4, sy + 1, 8, 3, out);
+        render_sw_rect_fill_clip(fb, rect, sx + 4, sy + 2, 8, 1, wd1);
+        render_sw_rect_fill_clip(fb, rect, sx + 5, sy + 1, 6, 1, wd2);
         return;
+    }
 
     case TILE_BED:
         rsw_draw_tile_16x16(st, rect, sx, sy, TILE_WOOD_FLOOR, tx, ty, 0U, av, tint_565, tint_str, lum, is_dimmed_fog);
@@ -2036,6 +2072,50 @@ static void rsw_draw_tile_16x16(
         render_sw_pixel_clip(fb, rect, sx + 3, sy + 13, RSW_COL_GOLD_MID);
         render_sw_pixel_clip(fb, rect, sx + 11, sy + 13, RSW_COL_GOLD_MID);
         return;
+
+    case TILE_BARN: {
+        /* Charming red-timber Village Barn (grass underlay + pitched roof + X-braced doors + hay bale) */
+        uint16_t out  = RSW_COL_OUTLINE_UMB;
+        uint16_t red0 = RSW_RGB(132, 36, 32);
+        uint16_t red1 = RSW_RGB(176, 52, 42);
+        uint16_t roof0= RSW_RGB(68, 54, 48);
+        uint16_t roof1= RSW_RGB(98, 78, 68);
+        uint16_t trim = RSW_RGB(240, 232, 212);
+        uint16_t hay0 = RSW_RGB(218, 178, 68);
+        uint16_t hay1 = RSW_RGB(168, 128, 42);
+        rsw_draw_tile_16x16(st, rect, sx, sy, TILE_GRASS, tx, ty, 0U, av, tint_565, tint_str, lum, is_dimmed_fog);
+        rsw_rect_blend_clip(fb, rect, sx - 2, sy + 13, 20, 4, RSW_COL_OUTLINE_IND, 120U);
+        /* Barn walls */
+        render_sw_rect_fill_clip(fb, rect, sx - 4, sy - 2, 24, 17, out);
+        render_sw_rect_fill_clip(fb, rect, sx - 3, sy - 1, 22, 15, red1);
+        render_sw_rect_fill_clip(fb, rect, sx - 3, sy + 9, 22, 5, red0);
+        /* Pitched shingle gable roof */
+        render_sw_rect_fill_clip(fb, rect, sx - 6, sy - 8, 28, 7, out);
+        render_sw_rect_fill_clip(fb, rect, sx - 5, sy - 7, 26, 5, roof0);
+        render_sw_rect_fill_clip(fb, rect, sx - 4, sy - 6, 24, 2, roof1);
+        render_sw_rect_fill_clip(fb, rect, sx - 2, sy - 11, 20, 4, roof0);
+        render_sw_rect_fill_clip(fb, rect, sx + 1, sy - 13, 14, 3, roof1);
+        /* White trim & hay-loft window */
+        render_sw_rect_fill_clip(fb, rect, sx - 3, sy - 2, 22, 1, trim);
+        render_sw_rect_fill_clip(fb, rect, sx + 5, sy - 5, 6, 5, out);
+        render_sw_rect_fill_clip(fb, rect, sx + 6, sy - 4, 4, 3, RSW_RGB(48, 34, 26));
+        render_sw_rect_fill_clip(fb, rect, sx + 6, sy - 2, 4, 1, hay0);
+        /* White X-braced double barn doors */
+        render_sw_rect_fill_clip(fb, rect, sx + 2, sy + 4, 12, 10, trim);
+        render_sw_rect_fill_clip(fb, rect, sx + 3, sy + 5, 4, 8, red0);
+        render_sw_rect_fill_clip(fb, rect, sx + 9, sy + 5, 4, 8, red0);
+        render_sw_pixel_clip(fb, rect, sx + 4, sy + 6, trim);
+        render_sw_pixel_clip(fb, rect, sx + 5, sy + 8, trim);
+        render_sw_pixel_clip(fb, rect, sx + 6, sy + 10, trim);
+        render_sw_pixel_clip(fb, rect, sx + 10, sy + 6, trim);
+        render_sw_pixel_clip(fb, rect, sx + 11, sy + 8, trim);
+        render_sw_pixel_clip(fb, rect, sx + 12, sy + 10, trim);
+        /* Golden hay bale beside barn */
+        render_sw_rect_fill_clip(fb, rect, sx + 15, sy + 10, 5, 4, out);
+        render_sw_rect_fill_clip(fb, rect, sx + 16, sy + 11, 3, 2, hay0);
+        render_sw_rect_fill_clip(fb, rect, sx + 16, sy + 12, 3, 1, hay1);
+        return;
+    }
 
     case TILE_DUNG_FLOOR:
         c0 = rsw_tint_pixel(RSW_RGB(56, 54, 68), tint_565, tint_str, lum);
@@ -2466,6 +2546,115 @@ static void rsw_draw_enemy(
     uint8_t ai_st = (uint8_t)(a->ai_state_and_kind & 0x07U);
     int32_t bob = ((a->anim_phase & 0x80U) != 0U) ? -1 : 0;
 
+    if (a->kind == ACTOR_ANIMAL) {
+        int32_t walk_bob = (a->step_progress > 0U && ((frame_count >> 2) & 1U)) ? -1 : 0;
+        int32_t leg = (a->step_progress > 0U) ? (((frame_count >> 2) & 1U) ? 1 : -1) : 0;
+        int32_t dir_x = (a->facing_dir == DIR_WEST) ? -1 : 1;
+        if (subtype == ANIMAL_SHEEP) {
+            /* Ref: Sheep — fluffy taupe-cream wool, pale cream face, curled ears, dark hooves */
+            uint16_t out  = RSW_RGB(59, 43, 35);
+            uint16_t wool0= RSW_RGB(123, 95, 78);
+            uint16_t wool1= RSW_RGB(163, 130, 107);
+            uint16_t wool2= RSW_RGB(200, 168, 141);
+            uint16_t face = RSW_RGB(234, 228, 216);
+            uint16_t eye  = RSW_RGB(28, 38, 52);
+            rsw_rect_blend_clip(fb, rect, foot_sx - 6, foot_sy - 2, 12, 3, RSW_COL_OUTLINE_IND, 100U);
+            /* Stubby black hooves */
+            render_sw_rect_fill_clip(fb, rect, foot_sx - 4, foot_sy - 3 + leg, 2, 3, out);
+            render_sw_rect_fill_clip(fb, rect, foot_sx + 2, foot_sy - 3 - leg, 2, 3, out);
+            /* Fluffy rounded wool body */
+            render_sw_rect_fill_clip(fb, rect, foot_sx - 6, foot_sy - 12 + walk_bob, 12, 9, out);
+            render_sw_rect_fill_clip(fb, rect, foot_sx - 7, foot_sy - 10 + walk_bob, 14, 6, out);
+            render_sw_rect_fill_clip(fb, rect, foot_sx - 5, foot_sy - 11 + walk_bob, 10, 7, wool1);
+            render_sw_rect_fill_clip(fb, rect, foot_sx - 6, foot_sy - 9 + walk_bob, 12, 4, wool0);
+            render_sw_rect_fill_clip(fb, rect, foot_sx - 4, foot_sy - 11 + walk_bob, 8, 3, wool2);
+            /* Pale cream face & curled ears */
+            if (a->facing_dir == DIR_NORTH) {
+                render_sw_rect_fill_clip(fb, rect, foot_sx - 2, foot_sy - 8 + walk_bob, 4, 3, wool2);
+            } else {
+                int32_t fx = foot_sx + ((a->facing_dir == DIR_EAST) ? 3 : (a->facing_dir == DIR_WEST ? -3 : 0));
+                render_sw_rect_fill_clip(fb, rect, fx - 3, foot_sy - 11 + walk_bob, 6, 5, out);
+                render_sw_rect_fill_clip(fb, rect, fx - 2, foot_sy - 10 + walk_bob, 4, 3, face);
+                render_sw_pixel_clip(fb, rect, fx - 1, foot_sy - 9 + walk_bob, eye);
+                render_sw_pixel_clip(fb, rect, fx + 1, foot_sy - 9 + walk_bob, eye);
+                render_sw_pixel_clip(fb, rect, fx, foot_sy - 8 + walk_bob, out);
+            }
+        } else if (subtype == ANIMAL_BULL) {
+            /* Ref: Bull — espresso-brown coat, rosy muzzle, curved terracotta horns, tufted tail */
+            uint16_t out  = RSW_RGB(38, 28, 24);
+            uint16_t coat0= RSW_RGB(61, 47, 39);
+            uint16_t coat1= RSW_RGB(90, 70, 56);
+            uint16_t muz  = RSW_RGB(212, 136, 128);
+            uint16_t horn = RSW_RGB(154, 86, 56);
+            rsw_rect_blend_clip(fb, rect, foot_sx - 8, foot_sy - 2, 16, 4, RSW_COL_OUTLINE_IND, 115U);
+            render_sw_rect_fill_clip(fb, rect, foot_sx - 6, foot_sy - 4 + leg, 3, 4, out);
+            render_sw_rect_fill_clip(fb, rect, foot_sx + 3, foot_sy - 4 - leg, 3, 4, out);
+            render_sw_rect_fill_clip(fb, rect, foot_sx - 8, foot_sy - 15 + walk_bob, 16, 11, out);
+            render_sw_rect_fill_clip(fb, rect, foot_sx - 7, foot_sy - 14 + walk_bob, 14, 9, coat0);
+            render_sw_rect_fill_clip(fb, rect, foot_sx - 6, foot_sy - 14 + walk_bob, 12, 4, coat1);
+            /* Curved horns */
+            render_sw_rect_fill_clip(fb, rect, foot_sx - 6, foot_sy - 18 + walk_bob, 2, 3, horn);
+            render_sw_rect_fill_clip(fb, rect, foot_sx + 4, foot_sy - 18 + walk_bob, 2, 3, horn);
+            /* Rosy muzzle & dark eyes */
+            render_sw_rect_fill_clip(fb, rect, foot_sx - 4, foot_sy - 9 + walk_bob, 8, 4, muz);
+            render_sw_pixel_clip(fb, rect, foot_sx - 2, foot_sy - 7 + walk_bob, out);
+            render_sw_pixel_clip(fb, rect, foot_sx + 1, foot_sy - 7 + walk_bob, out);
+            render_sw_pixel_clip(fb, rect, foot_sx - 4, foot_sy - 12 + walk_bob, RSW_COL_WHITE);
+            render_sw_pixel_clip(fb, rect, foot_sx + 3, foot_sy - 12 + walk_bob, RSW_COL_WHITE);
+        } else if (subtype == ANIMAL_ROOSTER) {
+            /* Ref: Rooster — red comb & wattle, golden-amber chest, emerald-teal curved tail */
+            uint16_t out  = RSW_RGB(29, 50, 56);
+            uint16_t gold = RSW_RGB(234, 166, 56);
+            uint16_t amb  = RSW_RGB(196, 118, 36);
+            uint16_t red  = RSW_RGB(201, 52, 44);
+            uint16_t teal = RSW_RGB(42, 79, 56);
+            rsw_rect_blend_clip(fb, rect, foot_sx - 4, foot_sy - 1, 8, 2, RSW_COL_OUTLINE_IND, 90U);
+            render_sw_rect_fill_clip(fb, rect, foot_sx - 2, foot_sy - 3 + leg, 1, 3, amb);
+            render_sw_rect_fill_clip(fb, rect, foot_sx + 1, foot_sy - 3 - leg, 1, 3, amb);
+            /* Dark emerald curved tail */
+            render_sw_rect_fill_clip(fb, rect, foot_sx - (4 * dir_x) - 2, foot_sy - 10 + walk_bob, 5, 5, teal);
+            /* Golden chest & body */
+            render_sw_rect_fill_clip(fb, rect, foot_sx - 4, foot_sy - 9 + walk_bob, 8, 6, out);
+            render_sw_rect_fill_clip(fb, rect, foot_sx - 3, foot_sy - 8 + walk_bob, 6, 4, gold);
+            render_sw_rect_fill_clip(fb, rect, foot_sx - 2, foot_sy - 5 + walk_bob, 4, 2, out);
+            /* Comb & wattle */
+            render_sw_rect_fill_clip(fb, rect, foot_sx - 1, foot_sy - 12 + walk_bob, 3, 2, red);
+            render_sw_pixel_clip(fb, rect, foot_sx + (2 * dir_x), foot_sy - 8 + walk_bob, red);
+            render_sw_pixel_clip(fb, rect, foot_sx + (3 * dir_x), foot_sy - 9 + walk_bob, RSW_COL_GOLD_HI);
+            render_sw_pixel_clip(fb, rect, foot_sx + dir_x, foot_sy - 9 + walk_bob, out);
+        } else if (subtype == ANIMAL_CHICK) {
+            /* Ref: Chick — tiny golden-peach puffball, yellow beak, stick feet */
+            uint16_t out  = RSW_RGB(108, 62, 32);
+            uint16_t body = RSW_RGB(240, 190, 116);
+            uint16_t shd  = RSW_RGB(214, 145, 72);
+            rsw_rect_blend_clip(fb, rect, foot_sx - 3, foot_sy - 1, 6, 2, RSW_COL_OUTLINE_IND, 80U);
+            render_sw_pixel_clip(fb, rect, foot_sx - 1, foot_sy - 2 + leg, out);
+            render_sw_pixel_clip(fb, rect, foot_sx + 1, foot_sy - 2 - leg, out);
+            render_sw_rect_fill_clip(fb, rect, foot_sx - 3, foot_sy - 7 + walk_bob, 6, 5, out);
+            render_sw_rect_fill_clip(fb, rect, foot_sx - 2, foot_sy - 6 + walk_bob, 4, 3, body);
+            render_sw_rect_fill_clip(fb, rect, foot_sx - 2, foot_sy - 4 + walk_bob, 4, 1, shd);
+            render_sw_pixel_clip(fb, rect, foot_sx + dir_x, foot_sy - 5 + walk_bob, out);
+            render_sw_pixel_clip(fb, rect, foot_sx + (2 * dir_x), foot_sy - 5 + walk_bob, RSW_COL_GOLD_HI);
+        } else {
+            /* Ref: Piglet — soft dusty-rose pink, floppy ears, upturned snout, curly tail */
+            uint16_t out  = RSW_RGB(140, 75, 72);
+            uint16_t pk0  = RSW_RGB(190, 114, 104);
+            uint16_t pk1  = RSW_RGB(224, 152, 138);
+            rsw_rect_blend_clip(fb, rect, foot_sx - 5, foot_sy - 2, 10, 3, RSW_COL_OUTLINE_IND, 95U);
+            render_sw_rect_fill_clip(fb, rect, foot_sx - 3, foot_sy - 3 + leg, 2, 3, out);
+            render_sw_rect_fill_clip(fb, rect, foot_sx + 1, foot_sy - 3 - leg, 2, 3, out);
+            render_sw_rect_fill_clip(fb, rect, foot_sx - 5, foot_sy - 9 + walk_bob, 10, 6, out);
+            render_sw_rect_fill_clip(fb, rect, foot_sx - 4, foot_sy - 8 + walk_bob, 8, 4, pk0);
+            render_sw_rect_fill_clip(fb, rect, foot_sx - 3, foot_sy - 8 + walk_bob, 6, 2, pk1);
+            /* Floppy ears & snout */
+            render_sw_pixel_clip(fb, rect, foot_sx - 4, foot_sy - 10 + walk_bob, pk0);
+            render_sw_pixel_clip(fb, rect, foot_sx + 3, foot_sy - 10 + walk_bob, pk0);
+            render_sw_pixel_clip(fb, rect, foot_sx + (3 * dir_x), foot_sy - 6 + walk_bob, pk1);
+            render_sw_pixel_clip(fb, rect, foot_sx + dir_x, foot_sy - 7 + walk_bob, RSW_COL_OUTLINE_IND);
+        }
+        return;
+    }
+
     if (a->kind == ACTOR_MINER) {
         int32_t swing = ((frame_count >> 3) & 1U) ? 2 : -1;
         rsw_rect_blend_clip(fb, rect, foot_sx - 5, foot_sy - 2, 10, 3, RSW_COL_OUTLINE_IND, 110U);
@@ -2532,15 +2721,72 @@ static void rsw_draw_enemy(
     }
 
     if (a->kind == ACTOR_BOSS) {
-        /* Commanding Gym Guardian silhouette */
-        uint16_t body = flash ? RSW_COL_WHITE : RSW_RGB(108, 44, 58);
-        uint16_t trim = flash ? RSW_COL_WHITE : RSW_COL_GOLD_MID;
-        rsw_rect_blend_clip(fb, rect, foot_sx - 16, foot_sy - 3, 32, 7, RSW_COL_OUTLINE_IND, 130U);
-        render_sw_rect_fill_clip(fb, rect, foot_sx - 16, foot_sy - 34 + bob, 32, 32, RSW_COL_OUTLINE_IND);
-        render_sw_rect_fill_clip(fb, rect, foot_sx - 14, foot_sy - 32 + bob, 28, 28, body);
-        render_sw_rect_border_clip(fb, rect, foot_sx - 13, foot_sy - 31 + bob, 26, 26, trim);
-        render_sw_rect_fill_clip(fb, rect, foot_sx - 7, foot_sy - 22 + bob, 4, 4, RSW_COL_GOLD_HI);
-        render_sw_rect_fill_clip(fb, rect, foot_sx + 3, foot_sy - 22 + bob, 4, 4, RSW_COL_GOLD_HI);
+        /* 5 distinct animated multi-part Gym Guardian silhouettes */
+        int32_t sway = ((frame_count >> 3) & 1U) ? 1 : -1;
+        uint16_t out = RSW_COL_OUTLINE_IND;
+        rsw_rect_blend_clip(fb, rect, foot_sx - 15, foot_sy - 3, 30, 6, out, 135U);
+        if (subtype == 0U) {
+            /* Stone Warden: mossy ancient golem with glowing rune chest & heavy fists */
+            uint16_t st0 = flash ? RSW_COL_WHITE : RSW_RGB(98, 96, 108);
+            uint16_t st1 = flash ? RSW_COL_WHITE : RSW_RGB(142, 138, 150);
+            uint16_t moss = flash ? RSW_COL_WHITE : RSW_RGB(62, 128, 76);
+            uint16_t rune = RSW_RGB(112, 232, 252);
+            render_sw_rect_fill_clip(fb, rect, foot_sx - 16, foot_sy - 20 + bob + sway, 7, 14, out);
+            render_sw_rect_fill_clip(fb, rect, foot_sx + 9, foot_sy - 20 + bob - sway, 7, 14, out);
+            render_sw_rect_fill_clip(fb, rect, foot_sx - 15, foot_sy - 19 + bob + sway, 5, 12, st0);
+            render_sw_rect_fill_clip(fb, rect, foot_sx + 10, foot_sy - 19 + bob - sway, 5, 12, st0);
+            render_sw_rect_fill_clip(fb, rect, foot_sx - 11, foot_sy - 30 + bob, 22, 27, out);
+            render_sw_rect_fill_clip(fb, rect, foot_sx - 10, foot_sy - 29 + bob, 20, 25, st0);
+            render_sw_rect_fill_clip(fb, rect, foot_sx - 10, foot_sy - 29 + bob, 20, 6, st1);
+            render_sw_rect_fill_clip(fb, rect, foot_sx - 10, foot_sy - 29 + bob, 14, 3, moss);
+            render_sw_rect_fill_clip(fb, rect, foot_sx - 3, foot_sy - 17 + bob, 6, 7, rune);
+            render_sw_rect_fill_clip(fb, rect, foot_sx - 6, foot_sy - 24 + bob, 3, 2, RSW_COL_GOLD_HI);
+            render_sw_rect_fill_clip(fb, rect, foot_sx + 3, foot_sy - 24 + bob, 3, 2, RSW_COL_GOLD_HI);
+        } else if (subtype == 1U) {
+            /* Twin Sand Serpents: coiling gold & amber cobras */
+            uint16_t s0 = flash ? RSW_COL_WHITE : RSW_RGB(192, 138, 46);
+            uint16_t s1 = flash ? RSW_COL_WHITE : RSW_RGB(238, 198, 92);
+            render_sw_rect_fill_clip(fb, rect, foot_sx - 13 + sway, foot_sy - 24 + bob, 10, 22, out);
+            render_sw_rect_fill_clip(fb, rect, foot_sx + 3 - sway, foot_sy - 24 - bob, 10, 22, out);
+            render_sw_rect_fill_clip(fb, rect, foot_sx - 12 + sway, foot_sy - 23 + bob, 8, 20, s0);
+            render_sw_rect_fill_clip(fb, rect, foot_sx + 4 - sway, foot_sy - 23 - bob, 8, 20, s0);
+            render_sw_rect_fill_clip(fb, rect, foot_sx - 10 + sway, foot_sy - 22 + bob, 4, 18, s1);
+            render_sw_rect_fill_clip(fb, rect, foot_sx + 6 - sway, foot_sy - 22 - bob, 4, 18, s1);
+            render_sw_pixel_clip(fb, rect, foot_sx - 9 + sway, foot_sy - 21 + bob, RSW_RGB(252, 72, 54));
+            render_sw_pixel_clip(fb, rect, foot_sx + 7 - sway, foot_sy - 21 - bob, RSW_RGB(252, 72, 54));
+        } else if (subtype == 2U) {
+            /* Clockwork Automaton: riveted bronze armor & glowing furnace core */
+            uint16_t bz0 = flash ? RSW_COL_WHITE : RSW_RGB(138, 88, 38);
+            uint16_t bz1 = flash ? RSW_COL_WHITE : RSW_RGB(214, 162, 74);
+            uint16_t core = ((frame_count >> 2) & 1U) ? RSW_RGB(254, 188, 62) : RSW_RGB(238, 102, 24);
+            render_sw_rect_fill_clip(fb, rect, foot_sx - 12, foot_sy - 32 + bob, 24, 29, out);
+            render_sw_rect_fill_clip(fb, rect, foot_sx - 11, foot_sy - 31 + bob, 22, 27, bz0);
+            render_sw_rect_border_clip(fb, rect, foot_sx - 10, foot_sy - 30 + bob, 20, 25, bz1);
+            render_sw_rect_fill_clip(fb, rect, foot_sx - 5, foot_sy - 20 + bob, 10, 10, out);
+            render_sw_rect_fill_clip(fb, rect, foot_sx - 4, foot_sy - 19 + bob, 8, 8, core);
+            render_sw_rect_fill_clip(fb, rect, foot_sx - 6, foot_sy - 27 + bob, 12, 3, RSW_COL_GOLD_HI);
+        } else if (subtype == 3U) {
+            /* Hollow Sentinel: floating horned spectral knight */
+            uint16_t sp0 = flash ? RSW_COL_WHITE : RSW_RGB(48, 42, 74);
+            uint16_t sp1 = flash ? RSW_COL_WHITE : RSW_RGB(118, 104, 168);
+            render_sw_rect_fill_clip(fb, rect, foot_sx - 10, foot_sy - 36 + bob + sway, 3, 8, sp1);
+            render_sw_rect_fill_clip(fb, rect, foot_sx + 7, foot_sy - 36 + bob + sway, 3, 8, sp1);
+            render_sw_rect_fill_clip(fb, rect, foot_sx - 11, foot_sy - 30 + bob + sway, 22, 24, out);
+            render_sw_rect_fill_clip(fb, rect, foot_sx - 10, foot_sy - 29 + bob + sway, 20, 22, sp0);
+            render_sw_rect_fill_clip(fb, rect, foot_sx - 5, foot_sy - 22 + bob + sway, 3, 4, RSW_RGB(182, 232, 254));
+            render_sw_rect_fill_clip(fb, rect, foot_sx + 2, foot_sy - 22 + bob + sway, 3, 4, RSW_RGB(182, 232, 254));
+        } else {
+            /* Obsidian Champion: towering crimson-trimmed dark lord */
+            uint16_t ob0 = flash ? RSW_COL_WHITE : RSW_RGB(34, 28, 42);
+            uint16_t cr  = flash ? RSW_COL_WHITE : RSW_RGB(204, 48, 56);
+            render_sw_rect_fill_clip(fb, rect, foot_sx - 14, foot_sy - 38 + bob, 4, 9, RSW_COL_GOLD_HI);
+            render_sw_rect_fill_clip(fb, rect, foot_sx + 10, foot_sy - 38 + bob, 4, 9, RSW_COL_GOLD_HI);
+            render_sw_rect_fill_clip(fb, rect, foot_sx - 13, foot_sy - 32 + bob, 26, 29, out);
+            render_sw_rect_fill_clip(fb, rect, foot_sx - 12, foot_sy - 31 + bob, 24, 27, ob0);
+            render_sw_rect_border_clip(fb, rect, foot_sx - 11, foot_sy - 30 + bob, 22, 25, cr);
+            render_sw_rect_fill_clip(fb, rect, foot_sx - 6, foot_sy - 23 + bob, 4, 3, RSW_RGB(254, 198, 66));
+            render_sw_rect_fill_clip(fb, rect, foot_sx + 2, foot_sy - 23 + bob, 4, 3, RSW_RGB(254, 198, 66));
+        }
         return;
     }
 
@@ -3234,6 +3480,43 @@ static void rsw_render_fishing_overlay(uint16_t *fb, const EngineContext *ctx, u
     render_sw_draw_text_5x7(fb, &full, 96, 191, msg, col, RSW_COL_OUTLINE_IND);
 }
 
+static void rsw_render_barrel_overlay(uint16_t *fb, const EngineContext *ctx) {
+    static const ViewportRect full = { 0, 0, RENDER_SW_WIDTH, RENDER_SW_HEIGHT };
+    char rest_line[24];
+    const char *items[3];
+    uint8_t i;
+
+    if (ctx->barrel_heal_cd == 0U) {
+        items[0] = "REST +1H [READY]";
+    } else {
+        uint16_t secs = (uint16_t)((ctx->barrel_heal_cd + 59U) / 60U);
+        rest_line[0] = 'R'; rest_line[1] = 'E'; rest_line[2] = 'S'; rest_line[3] = 'T';
+        rest_line[4] = ' '; rest_line[5] = '+'; rest_line[6] = '1'; rest_line[7] = 'H';
+        rest_line[8] = ' '; rest_line[9] = '[';
+        rest_line[10] = (char)('0' + ((secs / 10U) % 10U));
+        rest_line[11] = (char)('0' + (secs % 10U));
+        rest_line[12] = 'S'; rest_line[13] = ']'; rest_line[14] = '\0';
+        items[0] = rest_line;
+    }
+    items[1] = "USE TONIC 15G";
+    items[2] = "EXIT BARREL";
+
+    rsw_rect_blend_clip(fb, &full, 0, 0, RENDER_SW_WIDTH, RENDER_SW_HEIGHT, RSW_COL_OUTLINE_IND, 110U);
+    render_sw_rect_fill_clip(fb, &full, 72, 62, 176, 94, RSW_COL_TEXT_BG);
+    render_sw_rect_border_clip(fb, &full, 72, 62, 176, 94, RSW_COL_STONE_LIGHT);
+    render_sw_rect_border_clip(fb, &full, 73, 63, 174, 92, RSW_COL_GOLD_MID);
+    render_sw_draw_text_5x7(fb, &full, 88, 73, "BARREL (PAUSED)", RSW_COL_GOLD_HI, RSW_COL_OUTLINE_IND);
+
+    for (i = 0U; i < 3U; i++) {
+        bool sel = (ctx->barrel_cursor == i);
+        int32_t ty = 92 + (int32_t)i * 18;
+        if (sel) {
+            render_sw_draw_text_5x7(fb, &full, 84, ty, ">", RSW_COL_GOLD_HI, RSW_COL_OUTLINE_IND);
+        }
+        render_sw_draw_text_5x7(fb, &full, 96, ty, items[i], sel ? RSW_COL_GOLD_HI : RSW_COL_WHITE, RSW_COL_TEXT_SHADOW);
+    }
+}
+
 /* =========================================================================
  * Main 3-Pass Viewport Renderer
  * ========================================================================= */
@@ -3251,6 +3534,7 @@ static uint16_t rsw_infer_base_tile(
     static const int32_t dy[4] = { -1, 0, 1, 0 };
     uint32_t cobble_n = 0U;
     uint32_t grass_n = 0U;
+    uint32_t path_n = 0U;
     uint32_t dung_n = 0U;
     uint32_t wood_n = 0U;
     uint32_t k;
@@ -3265,7 +3549,9 @@ static uint16_t rsw_infer_base_tile(
             ntid == TILE_DOOR_TEMPLE || ntid == TILE_DOOR_DUNGEON_EXIT ||
             ntid == TILE_DOOR_HOUSE || ntid == TILE_DOOR_SMITH || ntid == TILE_DOOR_GYM) {
             cobble_n++;
-        } else if (ntid == TILE_GRASS || ntid == TILE_GRASS_TALL || ntid == TILE_FLOWER || ntid == TILE_PATH) {
+        } else if (ntid == TILE_PATH) {
+            path_n++;
+        } else if (ntid == TILE_GRASS || ntid == TILE_GRASS_TALL || ntid == TILE_FLOWER) {
             grass_n++;
         } else if (ntid == TILE_DUNG_FLOOR || ntid == TILE_DUNG_RUBBLE ||
                    ntid == TILE_DUNG_WALL || ntid == TILE_DUNG_EARTH ||
@@ -3277,11 +3563,14 @@ static uint16_t rsw_infer_base_tile(
         }
     }
 
-    if (wood_n > 0U && wood_n >= cobble_n && wood_n >= grass_n && wood_n >= dung_n) {
+    if (wood_n > 0U && wood_n >= cobble_n && wood_n >= grass_n && wood_n >= path_n && wood_n >= dung_n) {
         return TILE_GYM_FLOOR;
     }
-    if (cobble_n > 0U && cobble_n >= grass_n && cobble_n >= dung_n) {
+    if (cobble_n > 0U && cobble_n >= grass_n && cobble_n >= path_n && cobble_n >= dung_n) {
         return TILE_COBBLESTONE;
+    }
+    if (path_n > 0U && path_n >= grass_n && path_n >= dung_n) {
+        return TILE_PATH;
     }
     if (dung_n > 0U && dung_n >= grass_n) {
         return TILE_DUNG_FLOOR;
@@ -4062,6 +4351,9 @@ static void rsw_render_single_viewport(
             const Actor *pl = &ctx->players[it->index];
             const PlayerProfile *prof = &ctx->profiles[it->index];
             uint8_t tool_tier = (pl->state == STATE_DIG) ? prof->pickaxe_tier : prof->sword_tier;
+            if ((pl->actor_flags & (1U << 6)) != 0U) {
+                continue; /* Player disappeared safely inside the oak barrel! */
+            }
             if (pl->invuln_ticks > 0U && ((pl->invuln_ticks >> 2) & 1U) != 0U) {
                 continue; /* Crisp post-hit i-frame blink */
             }
@@ -4281,6 +4573,9 @@ static void rsw_render_frame(
     }
     if (ctx->app_mode == APP_MODE_FISHING) {
         rsw_render_fishing_overlay(st->fb, ctx, st->frame_count);
+    }
+    if (ctx->app_mode == APP_MODE_BARREL) {
+        rsw_render_barrel_overlay(st->fb, ctx);
     }
 }
 

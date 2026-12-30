@@ -364,3 +364,12 @@ All timestamps are UTC. Secrets, tokens, credentials, and raw private chain-of-t
   - `make test && make san` → exit 0 (`ALL UNIT TESTS PASSED`)
   - `make previews BUILD_VER=v8 && make wasm BUILD_VER=v8` → exit 0 (`builds/v8/` = `536 KB`)
 - **Rationale:** Completed the full v8 feature, visual, and activity pass requested by the user: replaced Link-green hero with expressive storm-navy/cobalt v8 hero, added enterable Home & Community Center, removed stray road mirrors, added Traveling Merchant Wagon, full shop menus (Smith/Soup/Arcane/Wagon), River Fishing mini-game, animated Dungeon Lava, 8 Hideout Barrels (`AFLAG_HIDDEN`), and 3 independent non-combat NPC Miners (`ACTOR_MINER`).
+
+## 2026-12-30 — `builds/v9/` Release (Barrel Menu, Barns & Roaming Animals, 5 Gym Bosses + Timer, Bridge/Tree/Water Fixes, Active NPCs & Universal Controls)
+- **Session:** Session 008 (`logs/sessions/session_008_v9_release.md`)
+- **Files Modified/Added:** `src/core/engine_types.h`, `src/core/mod_sim.c`, `src/core/world_maps.c`, `src/gfx/render_sw_4bpp.c`, `tools/map_compiler.py`, `assets_src/maps/village.json`, `builds/v9/*`, `docs/media/{title,customize,village,split4}.png`, `index.html`, `logs/INDEX.md`, `logs/sessions/session_008_v9_release.md`.
+- **Commands & Exit Codes:**
+  - `python3 tools/map_compiler.py` → exit 0 (`148/148` NPC waypoints walkable)
+  - `make audit && make test && make san` → exit 0 (`PASS: zero forbidden symbols`, `ALL UNIT TESTS PASSED`)
+  - `make previews BUILD_VER=v9 && make wasm BUILD_VER=v9` → exit 0 (`builds/v9/` = `592 KB`)
+- **Rationale:** Shipped `builds/v9/` fixing the Hero cobalt palette overwrite, preserving all 3 Vampires & monsters, adding the animated `APP_MODE_BARREL` hideout menu (paused world clock + global 30 s `+1 Heart` cooldown + Tonic 15G), 2 red-timber Village Barns & 12 peaceful native C99 farm animals (no animal shop), 5 unique animated Gym Bosses + stopwatch/score, bridge N/S fix, water reflections, tree path-underlay fix, working signboards, Hearty Grain Stew buff, active NPC errand strolling, and universal controls + mobile landscape fullscreen lock.

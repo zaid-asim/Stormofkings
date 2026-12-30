@@ -87,6 +87,22 @@
 
     <article class="build-card">
       <div class="build-header">
+        <span class="build-title">v9</span>
+        <a class="play-btn" href="builds/v9/index.html">Launch v9</a>
+      </div>
+      <div class="meta">2026-12-30 &middot; Animated Barrel Menu, Barns &amp; Roaming Animals, 5 Gym Bosses + Timer, Water Reflections, Active NPCs &amp; Universal Controls &middot; 592 KB WebAssembly</div>
+      <ul>
+        <li><strong>Hero v8 Coat Fix &amp; Monsters Preserved:</strong> Stopped <code>rsw_build_custom_palette_assets()</code> from overwriting Bank 5&rsquo;s storm-navy/royal-cobalt coat with green; kept all 3 Vampires &amp; dungeon monsters 100% intact.</li>
+        <li><strong>Animated Hideout Barrel (<code>APP_MODE_BARREL</code>):</strong> Rounded oak stave sprite with iron hoops; player disappears inside, <strong>world clock pauses</strong>, global <strong>30s / +1 Heart cooldown</strong> across all barrels, <code>Use Tonic 15G</code>, and <code>Exit Barrel</code>.</li>
+        <li><strong>2 Village Barns &amp; 12 Roaming Farm Animals:</strong> Added red-timber <code>TILE_BARN</code> structures and peaceful roaming Sheep, Bulls, Roosters, Chicks, and Piglets recreated natively in C99 (zero animal shop, 0 raw PNGs packed).</li>
+        <li><strong>5 Unique Gym Bosses + Stopwatch + Score:</strong> Distinct animated sprites for Stone Warden, Twin Sand Serpents, Clockwork Automaton, Hollow Sentinel &amp; Obsidian Champion with clear-time scoring and full HP replenish.</li>
+        <li><strong>Graphics &amp; Gameplay Polish:</strong> Bridge N/S entry/exit fix, shimmering water reflections, tree path-underlay fix, working signboards, Hearty Grain Stew armor buff, and active NPC errand strolling + head-turning.</li>
+        <li><strong>Universal Controls &amp; Mobile Landscape:</strong> Fullscreen auto-locks landscape orientation; added JioPhone/KaiOS (<code>2/4/6/8/5/0/*/#</code>), TV Remote, Xbox Gamepad <code>LT/RT</code>, 1P Arrow/Enter mirror, and canvas swipe/tap fallback.</li>
+      </ul>
+    </article>
+
+    <article class="build-card">
+      <div class="build-header">
         <span class="build-title">v8</span>
         <a class="play-btn" href="builds/v8/index.html">Launch v8</a>
       </div>

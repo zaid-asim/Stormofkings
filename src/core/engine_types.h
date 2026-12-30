@@ -69,7 +69,7 @@
 #define MAX_NAMED_NPCS            20U
 #define MAX_AMBIENT_NPCS          12U
 #define MAX_TOTAL_NPCS            (MAX_NAMED_NPCS + MAX_AMBIENT_NPCS)  /* 32 */
-#define MAX_ENEMIES               24U
+#define MAX_ENEMIES               40U
 #define MAX_LOOT_PILES            32U
 #define MAX_TRAPS                 8U
 #define MAX_PARTICLES             64U
@@ -93,7 +93,17 @@ enum {
     ACTOR_STALKER = 2,
     ACTOR_MOB     = 3,
     ACTOR_BOSS    = 4,
-    ACTOR_MINER   = 5
+    ACTOR_MINER   = 5,
+    ACTOR_ANIMAL  = 6
+};
+
+/* Peaceful roaming Village farm animal subtypes (no shop, ambient only) */
+enum {
+    ANIMAL_SHEEP   = 0,
+    ANIMAL_BULL    = 1,
+    ANIMAL_ROOSTER = 2,
+    ANIMAL_CHICK   = 3,
+    ANIMAL_PIGLET  = 4
 };
 
 /* Actor states */
@@ -275,6 +285,7 @@ enum {
     TILE_BED,
     TILE_WAGON,
     TILE_WOOD_FLOOR,
+    TILE_BARN,
     TILE_MAT_COUNT
 };
 
@@ -554,7 +565,8 @@ enum {
     APP_MODE_CUSTOMIZE = 2,
     APP_MODE_MENU      = 3,
     APP_MODE_SHOP      = 4,
-    APP_MODE_FISHING   = 5
+    APP_MODE_FISHING   = 5,
+    APP_MODE_BARREL    = 6
 };
 
 /* Per-player input history for edge detection & double-tap dash */
@@ -626,6 +638,15 @@ typedef struct EngineContext {
     uint16_t fish_timer;
     uint8_t  fish_player_idx;
     uint8_t  fish_rarity;      /* 0=Minnow(5g), 1=Perch(12g), 2=Carp(25g), 3=Relic Koi(50g) */
+    uint8_t  barrel_cursor;    /* 0=Rest(+1H/30s), 1=Tonic(15g), 2=Exit */
+    uint8_t  barrel_player_idx;
+    uint8_t  barrel_anim_timer;/* >0: lid lifts open & player hops in/out */
+    uint8_t  barrel_anim_dir;  /* 1=entering, 2=exiting */
+    int16_t  barrel_tx;
+    int16_t  barrel_ty;
+    uint16_t barrel_heal_cd;   /* global 30s (1800 tick) cooldown across ALL barrels */
+    uint16_t gym_fight_ticks;  /* live 60 Hz stopwatch for current Gym boss battle */
+    uint16_t gym_score;        /* latest Gym boss score */
 
     /* Core world & entity pools inside SessionArena */
     RoomInstance     rooms[MAX_ACTIVE_ROOMS];
