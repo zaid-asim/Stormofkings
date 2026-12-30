@@ -372,28 +372,6 @@ static void sim_spawn_loot(
     ctx->loot[slot].bob_timer   = 0U;
 }
 
-static void sim_spawn_trap(
-    EngineContext *ctx,
-    uint8_t room_id,
-    uint8_t z,
-    int16_t tile_x,
-    int16_t tile_y,
-    uint8_t ttl_ticks
-) {
-    uint8_t i;
-    for (i = 0U; i < MAX_TRAPS; i++) {
-        if (ctx->traps[i].active == 0U) {
-            ctx->traps[i].active      = 1U;
-            ctx->traps[i].room_id     = room_id;
-            ctx->traps[i].elevation_z = z;
-            ctx->traps[i].ttl_ticks   = ttl_ticks;
-            ctx->traps[i].tile_x      = tile_x;
-            ctx->traps[i].tile_y      = tile_y;
-            return;
-        }
-    }
-}
-
 static void sim_add_gems(EngineContext *ctx, uint8_t player_idx, uint16_t amount) {
     PlayerProfile *prof = &ctx->profiles[player_idx];
     const RomMapTemplate *map = sim_room_map(ctx, ctx->players[player_idx].room_id);
@@ -462,19 +440,6 @@ static void sim_load_primary_profile(EngineContext *ctx) {
         }
     }
     ctx->scratch_arena.offset = saved_offset;
-}
-
-static bool sim_player_has_sera(const EngineContext *ctx, uint8_t player_idx) {
-    uint8_t i;
-    for (i = 0U; i < MAX_TOTAL_NPCS; i++) {
-        if (ctx->npcs_rt[i].assigned_owner == player_idx) {
-            const NpcDef *def = npc_get_def(i);
-            if (def != NULL && sim_str_contains_ci(def->name, "Sera")) {
-                return true;
-            }
-        }
-    }
-    return false;
 }
 
 static uint8_t sim_held_dir_from_input(const PlayerInputState *st) {
@@ -561,29 +526,8 @@ static bool sim_tile_blocked_by_actor(
     uint8_t z
 ) {
     uint8_t i;
-    /* Named NPCs block players/enemies unless yielding; ambient NPCs allow soft pass-through */
-    for (i = 0U; i < MAX_TOTAL_NPCS; i++) {
-        const Actor *n = &ctx->npcs[i];
-        if ((n->actor_flags & AFLAG_ACTIVE) == 0U || n == mover) {
-            continue;
-        }
-        if (n->room_id == room_id && n->elevation_z == z &&
-            n->tile_x == x && n->tile_y == y) {
-            const NpcDef *def = npc_get_def(i);
-            if (def != NULL && def->category == 3U) {
-                /* Ambient villager: soft pass-through */
-                continue;
-            }
-            if (mover->kind == ACTOR_PLAYER && ctx->npcs_rt[i].yield_timer > 0U) {
-                continue;
-            }
-            if (mover->kind == ACTOR_NPC) {
-                continue;
-            }
-            return true;
-        }
-    }
-    /* Players pass freely through each other in 1-tile tunnels (Q7) */
+    /* Villagers (ACTOR_NPC) and players are always pass-through so doorways,
+     * bridges, stairs, and 1-tile tunnels are never blocked. */
     if (mover->kind == ACTOR_STALKER ||
         mover->kind == ACTOR_MOB || mover->kind == ACTOR_BOSS) {
         for (i = 0U; i < MAX_ENEMIES; i++) {
@@ -847,8 +791,7 @@ static void sim_update_fog_for_player(EngineContext *ctx, uint8_t player_idx) {
         return;
     }
     room = &ctx->rooms[p->room_id];
-    radius = sim_player_has_sera(ctx, player_idx) ?
-             (int16_t)TORCH_RADIUS_SERA_TILES : (int16_t)TORCH_RADIUS_BASE_TILES;
+    radius = (int16_t)TORCH_RADIUS_BASE_TILES;
     for (dy = (int16_t)(-radius); dy <= radius; dy++) {
         int16_t ty = (int16_t)(p->tile_y + dy);
         if (ty < 0 || ty >= (int16_t)map->height) {
@@ -882,10 +825,10 @@ static void sim_damage_player(EngineContext *ctx, uint8_t player_idx, uint8_t ra
         return;
     }
 
-    /* Armor trims minor mob dmg; Stalkers stay intimidating */
+    /* Armor trims minor mob dmg; Stalkers stay intimidating but fair */
     armor_red = (uint8_t)(prof->armor_tier - 1U);
     if (is_stalker) {
-        if (dmg > 6U && armor_red >= 2U) {
+        if (dmg > 2U && armor_red >= 2U) {
             dmg = (uint8_t)(dmg - 1U);
         }
     } else if (armor_red > 0U) {
@@ -901,16 +844,23 @@ static void sim_damage_player(EngineContext *ctx, uint8_t player_idx, uint8_t ra
 
     /* 1-tile knockback onto valid walkable tile */
     {
-        uint8_t kb_dir = sim_dir_toward(src_x, src_y, p->tile_x, p->tile_y);
-        int16_t kx = (int16_t)(p->tile_x + k_dir_dx[kb_dir]);
-        int16_t ky = (int16_t)(p->tile_y + k_dir_dy[kb_dir]);
-        if (!sim_check_tile_collision(ctx, p->room_id, kx, ky, p->elevation_z)) {
-            p->prev_tile_x   = p->tile_x;
-            p->prev_tile_y   = p->tile_y;
-            p->tile_x        = kx;
-            p->tile_y        = ky;
-            p->step_progress = STEP_MAX;
-            p->step_speed    = STEP_SPEED_DASH;
+        uint8_t kb_dir = (src_x == p->tile_x && src_y == p->tile_y)
+            ? sim_opposite_dir(p->facing_dir)
+            : sim_dir_toward(src_x, src_y, p->tile_x, p->tile_y);
+        uint8_t k;
+        for (k = 0U; k < 4U; k++) {
+            uint8_t try_dir = (uint8_t)((kb_dir + k) & 3U);
+            int16_t kx = (int16_t)(p->tile_x + k_dir_dx[try_dir]);
+            int16_t ky = (int16_t)(p->tile_y + k_dir_dy[try_dir]);
+            if (!sim_check_tile_collision(ctx, p->room_id, kx, ky, p->elevation_z)) {
+                p->prev_tile_x   = p->tile_x;
+                p->prev_tile_y   = p->tile_y;
+                p->tile_x        = kx;
+                p->tile_y        = ky;
+                p->step_progress = STEP_MAX;
+                p->step_speed    = STEP_SPEED_DASH;
+                break;
+            }
         }
     }
 
@@ -953,16 +903,6 @@ static void sim_damage_player(EngineContext *ctx, uint8_t player_idx, uint8_t ra
                 sim_set_ai_state(e, AI_PATROL);
                 e->state_timer = 0U;
             }
-        }
-    }
-}
-
-static void sim_release_companion_if_needed(EngineContext *ctx, uint8_t owner_idx) {
-    uint8_t i;
-    for (i = 0U; i < MAX_TOTAL_NPCS; i++) {
-        if (ctx->npcs_rt[i].assigned_owner == owner_idx) {
-            ctx->npcs_rt[i].assigned_owner = 0xFFU;
-            sim_sync_npc_to_schedule(ctx, i, true);
         }
     }
 }
@@ -1121,24 +1061,6 @@ static bool sim_try_interact_tile_or_npc(EngineContext *ctx, uint8_t player_idx)
                 ctx->menu_cursor = CUSTOM_RET_PLAY;
                 ctx->app_mode = APP_MODE_CUSTOMIZE;
                 sim_emit_audio(ctx, AUD_CMD_UI_FEEDBACK, SFX_UI_CONFIRM, 0U, 0U, 0U);
-                return true;
-            }
-            if (def->category == 1U) {
-                char msg[96];
-                if (ctx->npcs_rt[i].assigned_owner == player_idx) {
-                    ctx->npcs_rt[i].assigned_owner = 0xFFU;
-                    sim_sync_npc_to_schedule(ctx, i, true);
-                    sim_copy_str(msg, sizeof(msg), def->name);
-                    sim_append_str(msg, sizeof(msg), " returns to the village.");
-                } else if (ctx->npcs_rt[i].assigned_owner == 0xFFU) {
-                    ctx->npcs_rt[i].assigned_owner = player_idx;
-                    sim_copy_str(msg, sizeof(msg), def->name);
-                    sim_append_str(msg, sizeof(msg), " joins your party.");
-                } else {
-                    sim_copy_str(msg, sizeof(msg), def->name);
-                    sim_append_str(msg, sizeof(msg), " is already aiding another hero.");
-                }
-                sim_open_dialogue(ctx, msg);
                 return true;
             }
             sim_open_dialogue(ctx, sim_next_npc_dialogue_line(n, i, def));
@@ -1533,7 +1455,7 @@ static void sim_try_start_step(EngineContext *ctx, Actor *a, uint8_t dir, bool i
     /* Handle bridge deck entry/exit elevation transition cleanly */
     cur_bridge = sim_find_bridge_at(map, a->tile_x, a->tile_y);
     dst_bridge = sim_find_bridge_at(map, nx, ny);
-    if (cur_bridge == NULL && dst_bridge != NULL && a->elevation_z == dst_bridge->lower_z) {
+    if (dst_bridge != NULL && a->elevation_z != dst_bridge->upper_z) {
         if (!sim_check_tile_collision(ctx, a->room_id, nx, ny, dst_bridge->upper_z)) {
             next_z = dst_bridge->upper_z;
         }
@@ -1592,9 +1514,9 @@ static void sim_try_start_step(EngineContext *ctx, Actor *a, uint8_t dir, bool i
 
     if (a->kind == ACTOR_PLAYER) {
         if (is_dash) {
-            uint8_t cd = DASH_COOLDOWN_TICKS;
+            uint8_t cd = 14U;
             if (ctx->profiles[a->owner_id].active_soup == 4U) {
-                cd = (uint8_t)(cd - 8U); /* Swift-Ginger Tea */
+                cd = (uint8_t)(cd - 6U); /* Swift-Ginger Tea */
             }
             a->dash_cooldown = cd;
             sim_burst_particles(ctx, a->room_id, 0U, a->prev_tile_x, a->prev_tile_y, 3U);
@@ -1676,7 +1598,6 @@ static void sim_update_player(EngineContext *ctx, uint8_t idx) {
                                p->tile_x, p->tile_y, prof->gems_unbanked);
                 prof->gems_unbanked = 0U;
             }
-            sim_release_companion_if_needed(ctx, idx);
             p->hp = p->max_hp;
             p->state = STATE_IDLE;
             {
@@ -1865,26 +1786,22 @@ static void sim_update_player(EngineContext *ctx, uint8_t idx) {
     /* Dedicated BTN_DASH: crisp 1-tile Dash (Village & Dungeon) or Dodge Roll (Gym) */
     if ((input_is_held(in, BTN_DASH) || input_just_pressed(in, BTN_DASH)) && p->dash_cooldown == 0U) {
         uint8_t ddir = sim_held_dir_from_input(in);
+        if (ddir >= 4U && input_just_pressed(in, BTN_DASH)) {
+            ddir = p->facing_dir;
+        }
         if (ddir < 4U) {
             in->triggered_dash_dir = DIR_NONE;
             p->buffered_dir        = DIR_NONE;
             p->tap_turn_ticks      = 0U;
             sim_try_start_step(ctx, p, ddir, true);
-            if (p->room_id == ROOM_ID_GYM && p->step_progress > 0U) {
-                p->state         = STATE_DODGE;
-                p->invuln_ticks  = DODGE_IFRAMES_TICKS;
-                p->dash_cooldown = DODGE_COOLDOWN_TICKS;
-            }
-            return;
-        }
-        if (input_just_pressed(in, BTN_DASH) && p->room_id == ROOM_ID_GYM) {
-            sim_try_start_step(ctx, p, p->facing_dir, true);
             if (p->step_progress > 0U) {
-                p->state         = STATE_DODGE;
-                p->invuln_ticks  = DODGE_IFRAMES_TICKS;
-                p->dash_cooldown = DODGE_COOLDOWN_TICKS;
+                if (p->room_id == ROOM_ID_GYM) {
+                    p->state         = STATE_DODGE;
+                    p->invuln_ticks  = DODGE_IFRAMES_TICKS;
+                    p->dash_cooldown = DODGE_COOLDOWN_TICKS;
+                }
+                return;
             }
-            return;
         }
     }
 
@@ -1894,7 +1811,9 @@ static void sim_update_player(EngineContext *ctx, uint8_t idx) {
         in->triggered_dash_dir = DIR_NONE;
         p->buffered_dir = DIR_NONE;
         sim_try_start_step(ctx, p, ddir, true);
-        return;
+        if (p->step_progress > 0U) {
+            return;
+        }
     }
 
     /* Consume 4-frame buffered dir immediately on arrival */
@@ -2111,14 +2030,14 @@ static void sim_update_enemies(EngineContext *ctx) {
                     continue;
                 }
                 if (pl->tile_x == e->tile_x && pl->tile_y == e->tile_y) {
-                    uint8_t dmg = 2U;
+                    uint8_t dmg = 1U; /* Half-heart minor mob damage */
                     bool is_stalker = (e->kind == ACTOR_STALKER);
                     if (is_stalker) {
-                        dmg = 8U; /* 4 Hearts flat Stalker terror */
+                        dmg = 4U; /* 2 Hearts Stalker hit (3 hits to down at 6 hearts) */
                     } else if (e->kind == ACTOR_BOSS) {
-                        dmg = 4U;
+                        dmg = 2U; /* 1 Heart Gym Boss hit */
                     } else if (sim_ai_subtype(e) == MOB_BONE_GUARD) {
-                        dmg = 4U;
+                        dmg = 2U; /* 1 Heart Bone Guard hit */
                     }
                     sim_damage_player(ctx, p_idx, dmg, e->prev_tile_x, e->prev_tile_y, is_stalker);
                 }
@@ -2539,7 +2458,6 @@ static void sim_update_npcs(EngineContext *ctx) {
     for (i = 0U; i < MAX_TOTAL_NPCS; i++) {
         Actor *n = &ctx->npcs[i];
         NpcRuntime *rt = &ctx->npcs_rt[i];
-        const NpcDef *def = npc_get_def(i);
 
         if (rt->yield_timer > 0U) { rt->yield_timer--; }
         if (rt->alert_timer > 0U) { rt->alert_timer--; }
@@ -2553,71 +2471,12 @@ static void sim_update_npcs(EngineContext *ctx) {
             n->anim_phase = (uint8_t)(n->anim_phase + 6U);
             if (n->step_progress <= n->step_speed) {
                 n->step_progress = 0U;
-                if (n->tile_x == n->target_x && n->tile_y == n->target_y &&
-                    rt->assigned_owner == 0xFFU) {
+                if (n->tile_x == n->target_x && n->tile_y == n->target_y) {
                     n->state = STATE_IDLE;
                     n->anim_phase = 0U;
                 }
             } else {
                 n->step_progress = (uint8_t)(n->step_progress - n->step_speed);
-            }
-            continue;
-        }
-
-        if (rt->assigned_owner != 0xFFU && rt->assigned_owner < ctx->local_players) {
-            Actor *owner = &ctx->players[rt->assigned_owner];
-            uint8_t e_idx;
-            uint16_t dist;
-
-            /* Follow owner across rooms */
-            if (n->room_id != owner->room_id) {
-                n->room_id     = owner->room_id;
-                n->elevation_z = owner->elevation_z;
-                n->tile_x      = owner->tile_x;
-                n->tile_y      = owner->tile_y;
-                n->prev_tile_x = n->tile_x;
-                n->prev_tile_y = n->tile_y;
-                continue;
-            }
-
-            /* Priority 1: Emergency Revive within 10 tiles */
-            if (owner->state == STATE_DOWNED &&
-                sim_manhattan(n->tile_x, n->tile_y, owner->tile_x, owner->tile_y) <= 10U) {
-                if (sim_manhattan(n->tile_x, n->tile_y, owner->tile_x, owner->tile_y) <= 1U) {
-                    owner->revive_progress = (uint8_t)(owner->revive_progress + 2U);
-                    if (owner->revive_progress >= REVIVE_CHANNEL_TICKS) {
-                        owner->state = STATE_IDLE;
-                        owner->hp    = 6U;
-                        owner->invuln_ticks = POST_HIT_IFRAMES_TICKS;
-                        owner->revive_progress = 0U;
-                        sim_emit_audio(ctx, AUD_CMD_PLAY_SFX, SFX_REVIVE_COMPLETE, 128U, 220U, 0U);
-                    }
-                } else {
-                    uint8_t dir = sim_dir_toward(n->tile_x, n->tile_y, owner->tile_x, owner->tile_y);
-                    sim_try_start_step(ctx, n, dir, false);
-                }
-                continue;
-            }
-
-            /* Priority 2: Tovin drops stun caltrop if Stalker HUNT within 5 tiles */
-            if (def != NULL && sim_str_contains_ci(def->name, "Tovin") && rt->alert_timer == 0U) {
-                for (e_idx = 0U; e_idx < MAX_ENEMIES; e_idx++) {
-                    Actor *en = &ctx->enemies[e_idx];
-                    if ((en->actor_flags & AFLAG_ACTIVE) != 0U && en->kind == ACTOR_STALKER &&
-                        en->room_id == n->room_id && sim_ai_state(en) == AI_HUNT &&
-                        sim_manhattan(n->tile_x, n->tile_y, en->tile_x, en->tile_y) <= 5U) {
-                        sim_spawn_trap(ctx, n->room_id, n->elevation_z, n->tile_x, n->tile_y, 240U);
-                        rt->alert_timer = 180U;
-                        break;
-                    }
-                }
-            }
-
-            /* Priority 3: Follow 2 tiles behind owner */
-            dist = sim_manhattan(n->tile_x, n->tile_y, owner->tile_x, owner->tile_y);
-            if (dist > 2U) {
-                uint8_t dir = sim_dir_toward(n->tile_x, n->tile_y, owner->tile_x, owner->tile_y);
-                sim_try_start_step(ctx, n, dir, false);
             }
             continue;
         }
@@ -3150,7 +3009,6 @@ void engine_set_local_players(EngineContext *ctx, uint8_t count) {
             }
         } else {
             ctx->players[i].actor_flags = 0U;
-            sim_release_companion_if_needed(ctx, i);
         }
     }
 

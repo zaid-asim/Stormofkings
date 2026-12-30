@@ -344,3 +344,13 @@ All timestamps are UTC. Secrets, tokens, credentials, and raw private chain-of-t
 ### Summary
 - Merged remote `4f045c2` + local `04c3729` cleanly (`0d8b54f`), ran 4 parallel High-tier subagents, fixed hair alignment (`eff_hay` `body_tall +2`, idle lift `sub_f 4,5`), grounded market awning with wood posts, offset Customize preview to open facing South (`DIR_SOUTH`), cut WASM `TOTAL_STACK=262144` / `INITIAL_MEMORY=2097152` (`2 MB`), updated `docs/media/*.png` and root `index.html`, verified `make audit && make test && make san && make previews && make wasm BUILD_VER=v6`.
 - Key numbers: `builds/v6/` = **`484 KB`** (vs `812 KB` `v4` / `820 KB` `v5`), `assets_tier1.rpak` = **`119.50 KB`** (`2,807 -> 1,089` unique blobs, `-115.33 KB`), Tier 1 block = **`358,400 B` exact**, `g_rgba_fb` `-300 KB` BSS, `zaid_asim.data` `-212 KB` disk/RAM.
+
+---
+
+## Session 006 — 2026-12-30T12:00Z (`builds/v7/` Critical Bugfix Patch + `DESIGN_PIVOT_V7.md`)
+
+### Root Causes Fixed
+- **`render_sw_4bpp.c`:** Disappearing actors smoking gun (`RENDER_SW_MAX_DRAW_ITEMS = 96` starved by static trees/pillars in Pass 1!) → `768` `DrawItem`s in `FrameScratchArena` + reserved dynamic slots + clamped negative-Y `sort_key`; Bridge moved from Pass 3 into sorted Pass 2 with crisp wooden rails, slats, nails, posts, pilings, waterline foam & shadow; `rsw_draw_tall_prop_rpak()` now uses exact `(fax, fay)` anchor (fixes 2-px upward shift on trees & pillars).
+- **`mod_sim.c`:** All `ACTOR_NPC` villagers pass-through; party/recruit system removed; `BridgeSpan` always promotes `elevation_z` to `upper_z=1` on entry & crossing; rebalanced dungeon contact damage (mobs `1`, Bone Guard/Boss `2`, Stalker `4`, 4-dir fallback knockback, 75t i-frames); snappier `14`-tick Dash cooldown & never stalls against walls.
+- **`tests/test_runner.c`:** Updated `test_btn_dash()` cooldown assertion (`24U -> 14U`).
+- **Roadmap saved:** [`logs/DESIGN_PIVOT_V7.md`](DESIGN_PIVOT_V7.md) (enterable Home with Mirror+Bed, Community Center, full Blacksmith/Soup/Wizard menus, Dungeon NPC Miners, Dungeon Hideout Barrels, 8–12+ dialogue lines per villager, real re-sliced pack character sprites).

@@ -87,6 +87,20 @@
 
     <article class="build-card">
       <div class="build-header">
+        <span class="build-title">v7</span>
+        <a class="play-btn" href="builds/v7/index.html">Launch v7</a>
+      </div>
+      <div class="meta">2026-12-30 &middot; Critical Bugfix Patch (Invisibility, Bridge, Pass-Through NPCs, Party Removed, Dash &amp; HP Balance) &middot; 484 KB WebAssembly</div>
+      <ul>
+        <li><strong>Disappearing Actors Fixed:</strong> Raised <code>DrawItem</code> pool <code>96 &rarr; 768</code> (inside 16 KB <code>FrameScratchArena</code>) with reserved dynamic capacity (<code>Players &rarr; Enemies &rarr; NPCs &rarr; Loot &rarr; Traps</code>) so trees/pillars never starve actors; clamped negative-Y <code>sort_key</code>.</li>
+        <li><strong>Bridge Z-Axis &amp; Visual Overhaul:</strong> Moved <code>BridgeSpan</code> into sorted Pass 2 (actors on <code>z=1</code> stand clearly <strong>ON TOP</strong>, never inside!), promoted <code>elevation_z = 1</code> on entry &amp; crossing, and added crisp wooden rails, vertical slats, nail dots, posts, pilings, waterline foam &amp; river shadow.</li>
+        <li><strong>Tree/Pillar Anchor Fix:</strong> <code>rsw_draw_tall_prop_rpak()</code> now honors exact frame <code>(fax, fay)</code> instead of shifting sprites 2 px above their shadow.</li>
+        <li><strong>Gameplay Fixes:</strong> Villagers are 100% <strong>pass-through</strong>; <strong>party/recruit system removed</strong>; dungeon damage rebalanced (mobs <code>&frac12;</code> heart, Bone Guard <code>1</code> heart, Stalker <code>2</code> hearts + 4-dir knockback + 75t i-frames); snappier <strong>14-tick Dash</strong> cooldown.</li>
+      </ul>
+    </article>
+
+    <article class="build-card">
+      <div class="build-header">
         <span class="build-title">v6</span>
         <a class="play-btn" href="builds/v6/index.html">Launch v6</a>
       </div>

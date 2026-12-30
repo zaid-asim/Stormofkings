@@ -1275,12 +1275,14 @@ static bool rsw_draw_tall_prop_rpak(
     }
 
     rsw_tint_palette_16(base_pal, pal, tint_565, tint_str, lum);
-    rsw_rect_blend_clip(fb, rect, foot_sx - 6, foot_sy - 2, 12, 4, RSW_COL_OUTLINE_IND, 100U);
-    dst_x = foot_sx - (int32_t)(fw >> 1);
-    dst_y = foot_sy - (int32_t)fh;
+    if (tid == TILE_TREE) {
+        rsw_rect_blend_clip(fb, rect, foot_sx - 8, foot_sy - 2, 16, 4, RSW_COL_OUTLINE_IND, 100U);
+    } else {
+        rsw_rect_blend_clip(fb, rect, foot_sx - 6, foot_sy - 2, 12, 4, RSW_COL_OUTLINE_IND, 100U);
+    }
+    dst_x = (fax > 0U && fax < fw) ? (foot_sx - (int32_t)fax) : (foot_sx - (int32_t)(fw >> 1));
+    dst_y = (fay > 0U && fay < fh) ? (foot_sy - (int32_t)fay) : (foot_sy - (int32_t)fh);
     render_sw_blit_4bpp_clip(fb, rect, dst_x, dst_y, frame, fw, fh, pal, false, false, 255U);
-    (void)fax;
-    (void)fay;
     (void)fflags;
     return true;
 }
@@ -1887,18 +1889,33 @@ static void rsw_draw_tile_16x16(
         render_sw_pixel_clip(fb, rect, sx + 10, sy + 9, RSW_COL_GOLD_HI);
         return;
 
-    case TILE_BRIDGE_DECK:
-        c0 = rsw_tint_pixel(RSW_RGB(148, 104, 62), tint_565, tint_str, lum);
-        c1 = rsw_tint_pixel(RSW_RGB(184, 138, 86), tint_565, tint_str, lum);
-        c2 = rsw_tint_pixel(RSW_RGB(88, 56, 36), tint_565, tint_str, lum);
-        render_sw_rect_fill_clip(fb, rect, sx, sy, 16, 16, c0);
-        render_sw_rect_fill_clip(fb, rect, sx, sy, 16, 2, c2);
-        render_sw_rect_fill_clip(fb, rect, sx, sy + 14, 16, 2, c2);
-        render_sw_rect_fill_clip(fb, rect, sx + 1, sy + 3, 14, 1, c1);
-        render_sw_rect_fill_clip(fb, rect, sx + 4, sy + 2, 1, 12, c2);
-        render_sw_rect_fill_clip(fb, rect, sx + 9, sy + 2, 1, 12, c2);
-        render_sw_rect_fill_clip(fb, rect, sx + 14, sy + 2, 1, 12, c2);
+    case TILE_BRIDGE_DECK: {
+        uint16_t rail_dark = rsw_tint_pixel(RSW_COL_OUTLINE_UMB, tint_565, tint_str, lum);
+        uint16_t rail_mid  = rsw_tint_pixel(RSW_RGB(116, 74, 44), tint_565, tint_str, lum);
+        uint16_t rail_hi   = rsw_tint_pixel(RSW_RGB(196, 150, 96), tint_565, tint_str, lum);
+        uint16_t plank_a   = rsw_tint_pixel(RSW_RGB(154, 108, 64), tint_565, tint_str, lum);
+        uint16_t plank_b   = rsw_tint_pixel(RSW_RGB(138, 94, 54), tint_565, tint_str, lum);
+        uint16_t plank_hi  = rsw_tint_pixel(RSW_RGB(184, 138, 86), tint_565, tint_str, lum);
+        int32_t px_i;
+        render_sw_rect_fill_clip(fb, rect, sx, sy, 16, 16, plank_a);
+        /* Warm vertical wooden slats with alternating grain and dark seams */
+        for (px_i = 0; px_i < 16; px_i += 4) {
+            uint16_t pcol = ((px_i & 4) == 0) ? plank_a : plank_b;
+            render_sw_rect_fill_clip(fb, rect, sx + px_i, sy + 3, 3, 10, pcol);
+            render_sw_rect_fill_clip(fb, rect, sx + px_i, sy + 3, 1, 10, plank_hi);
+            render_sw_rect_fill_clip(fb, rect, sx + px_i + 3, sy + 3, 1, 10, rail_dark);
+            render_sw_pixel_clip(fb, rect, sx + px_i + 1, sy + 4, rail_dark);
+            render_sw_pixel_clip(fb, rect, sx + px_i + 1, sy + 11, rail_dark);
+        }
+        /* Top & bottom horizontal plank rails */
+        render_sw_rect_fill_clip(fb, rect, sx, sy, 16, 3, rail_dark);
+        render_sw_rect_fill_clip(fb, rect, sx, sy + 1, 16, 1, rail_mid);
+        render_sw_rect_fill_clip(fb, rect, sx, sy, 16, 1, rail_hi);
+        render_sw_rect_fill_clip(fb, rect, sx, sy + 13, 16, 3, rail_dark);
+        render_sw_rect_fill_clip(fb, rect, sx, sy + 14, 16, 1, rail_mid);
+        render_sw_rect_fill_clip(fb, rect, sx, sy + 13, 16, 1, rail_hi);
         return;
+    }
 
     case TILE_TORCH: {
         uint8_t flick = is_dimmed_fog ? 0U : (uint8_t)(((st->torch_phase >> 2) + (uint32_t)tx + (bass >> 6)) & 3U);
@@ -3293,6 +3310,117 @@ static void rsw_draw_hearth_steam_clip(
     }
 }
 
+static uint32_t rsw_make_sort_key(uint8_t elev_z, int32_t wy) {
+    uint16_t y16 = (wy <= 0) ? 0U : ((wy >= 0xFFFF) ? 0xFFFFU : (uint16_t)wy);
+    return ((uint32_t)elev_z << 16) | (uint32_t)y16;
+}
+
+static void rsw_draw_bridge_span_clip(
+    RendererSwState *st,
+    const EngineContext *ctx,
+    const ViewportRect *r,
+    const BridgeSpan *b,
+    int32_t vp_cx,
+    int32_t vp_cy,
+    int32_t cam_px_x,
+    int32_t cam_px_y,
+    const AudioVisSync *av,
+    uint16_t tod_tint,
+    uint8_t tod_str
+) {
+    int32_t elev_off = (int32_t)b->upper_z * 6;
+    int32_t bx0 = vp_cx + ((int32_t)b->x0 * RENDER_SW_TILE_PX - cam_px_x);
+    int32_t by0 = vp_cy + ((int32_t)b->y0 * RENDER_SW_TILE_PX - cam_px_y) - elev_off;
+    int32_t bw  = ((int32_t)(b->x1 - b->x0 + 1)) * RENDER_SW_TILE_PX;
+    int32_t bh  = ((int32_t)(b->y1 - b->y0 + 1)) * RENDER_SW_TILE_PX;
+    uint16_t rail_dark = rsw_tint_pixel(RSW_COL_OUTLINE_UMB, tod_tint, tod_str, 255U);
+    uint16_t rail_mid  = rsw_tint_pixel(RSW_RGB(116, 74, 44), tod_tint, tod_str, 255U);
+    uint16_t rail_hi   = rsw_tint_pixel(RSW_RGB(204, 158, 102), tod_tint, tod_str, 255U);
+    uint16_t post_cap  = rsw_tint_pixel(RSW_RGB(224, 180, 122), tod_tint, tod_str, 255U);
+    uint16_t piling_dk = rsw_tint_pixel(RSW_RGB(62, 38, 28), tod_tint, tod_str, 255U);
+    uint16_t piling_md = rsw_tint_pixel(RSW_RGB(92, 58, 38), tod_tint, tod_str, 255U);
+    uint16_t foam_col  = rsw_tint_pixel(RSW_RGB(186, 224, 240), tod_tint, tod_str, 255U);
+    int32_t bx, by, px_i;
+    (void)ctx;
+    (void)av;
+
+    /* Timber underside apron and vertical support pilings dropping into water below */
+    if (elev_off > 0) {
+        render_sw_rect_fill_clip(st->fb, r, bx0, by0 + bh, bw, elev_off, piling_dk);
+        render_sw_rect_fill_clip(st->fb, r, bx0, by0 + bh, bw, 1, rail_dark);
+        for (px_i = 0; px_i < bw; px_i += 16) {
+            int32_t pil_x = bx0 + px_i + 2;
+            render_sw_rect_fill_clip(st->fb, r, pil_x, by0 + bh, 4, elev_off, piling_md);
+            render_sw_rect_fill_clip(st->fb, r, pil_x, by0 + bh, 1, elev_off, rail_mid);
+            render_sw_rect_fill_clip(st->fb, r, pil_x + 3, by0 + bh, 1, elev_off, rail_dark);
+            /* Subtle waterline ripple foam at piling base */
+            render_sw_rect_fill_clip(st->fb, r, pil_x - 1, by0 + bh + elev_off - 1, 6, 1, foam_col);
+        }
+        /* End-post piling on far right edge */
+        if (bw >= 6) {
+            int32_t pil_x = bx0 + bw - 6;
+            render_sw_rect_fill_clip(st->fb, r, pil_x, by0 + bh, 4, elev_off, piling_md);
+            render_sw_rect_fill_clip(st->fb, r, pil_x + 3, by0 + bh, 1, elev_off, rail_dark);
+            render_sw_rect_fill_clip(st->fb, r, pil_x - 1, by0 + bh + elev_off - 1, 6, 1, foam_col);
+        }
+    }
+
+    /* Warm wooden bridge deck planks (drawn cleanly underneath z>=upper_z actors!) */
+    for (by = (int32_t)b->y0; by <= (int32_t)b->y1; by++) {
+        for (bx = (int32_t)b->x0; bx <= (int32_t)b->x1; bx++) {
+            int32_t sx = vp_cx + (bx * RENDER_SW_TILE_PX - cam_px_x);
+            int32_t sy = vp_cy + (by * RENDER_SW_TILE_PX - cam_px_y) - elev_off;
+            uint16_t plank_a  = rsw_tint_pixel(RSW_RGB(154, 108, 64), tod_tint, tod_str, 255U);
+            uint16_t plank_b  = rsw_tint_pixel(RSW_RGB(138, 94, 54), tod_tint, tod_str, 255U);
+            uint16_t plank_hi = rsw_tint_pixel(RSW_RGB(186, 140, 88), tod_tint, tod_str, 255U);
+            render_sw_rect_fill_clip(st->fb, r, sx, sy, 16, 16, plank_a);
+            for (px_i = 0; px_i < 16; px_i += 4) {
+                uint16_t pcol = (((bx + px_i) & 4) == 0) ? plank_a : plank_b;
+                render_sw_rect_fill_clip(st->fb, r, sx + px_i, sy, 3, 16, pcol);
+                render_sw_rect_fill_clip(st->fb, r, sx + px_i, sy, 1, 16, plank_hi);
+                render_sw_rect_fill_clip(st->fb, r, sx + px_i + 3, sy, 1, 16, rail_dark);
+                if (by == (int32_t)b->y0) {
+                    render_sw_pixel_clip(st->fb, r, sx + px_i + 1, sy + 4, rail_dark);
+                }
+                if (by == (int32_t)b->y1) {
+                    render_sw_pixel_clip(st->fb, r, sx + px_i + 1, sy + 11, rail_dark);
+                }
+            }
+        }
+    }
+
+    /* Crisp horizontal top & bottom plank rails across the full BridgeSpan */
+    render_sw_rect_fill_clip(st->fb, r, bx0, by0, bw, 3, rail_dark);
+    render_sw_rect_fill_clip(st->fb, r, bx0, by0 + 1, bw, 1, rail_mid);
+    render_sw_rect_fill_clip(st->fb, r, bx0, by0, bw, 1, rail_hi);
+
+    render_sw_rect_fill_clip(st->fb, r, bx0, by0 + bh - 3, bw, 3, rail_dark);
+    render_sw_rect_fill_clip(st->fb, r, bx0, by0 + bh - 2, bw, 1, rail_mid);
+    render_sw_rect_fill_clip(st->fb, r, bx0, by0 + bh - 3, bw, 1, rail_hi);
+
+    /* Sturdy side posts along top & bottom rails (every tile + far right corner) */
+    for (px_i = 0; px_i <= bw - 4; px_i += 16) {
+        int32_t post_x = bx0 + px_i;
+        render_sw_rect_fill_clip(st->fb, r, post_x, by0 - 2, 4, 5, rail_dark);
+        render_sw_rect_fill_clip(st->fb, r, post_x + 1, by0 - 1, 2, 3, rail_mid);
+        render_sw_rect_fill_clip(st->fb, r, post_x + 1, by0 - 2, 2, 1, post_cap);
+
+        render_sw_rect_fill_clip(st->fb, r, post_x, by0 + bh - 4, 4, 5, rail_dark);
+        render_sw_rect_fill_clip(st->fb, r, post_x + 1, by0 + bh - 3, 2, 3, rail_mid);
+        render_sw_rect_fill_clip(st->fb, r, post_x + 1, by0 + bh - 4, 2, 1, post_cap);
+    }
+    if (bw >= 4) {
+        int32_t post_x = bx0 + bw - 4;
+        render_sw_rect_fill_clip(st->fb, r, post_x, by0 - 2, 4, 5, rail_dark);
+        render_sw_rect_fill_clip(st->fb, r, post_x + 1, by0 - 1, 2, 3, rail_mid);
+        render_sw_rect_fill_clip(st->fb, r, post_x + 1, by0 - 2, 2, 1, post_cap);
+
+        render_sw_rect_fill_clip(st->fb, r, post_x, by0 + bh - 4, 4, 5, rail_dark);
+        render_sw_rect_fill_clip(st->fb, r, post_x + 1, by0 + bh - 3, 2, 3, rail_mid);
+        render_sw_rect_fill_clip(st->fb, r, post_x + 1, by0 + bh - 4, 2, 1, post_cap);
+    }
+}
+
 static void rsw_render_single_viewport(
     RendererSwState *st,
     const EngineContext *ctx,
@@ -3329,23 +3457,38 @@ static void rsw_render_single_viewport(
     int32_t t0x, t0y, t1x, t1y, ty, tx;
     uint32_t i;
 
-    /* Scratch buffer for Pass 2 Y-sorted items (uses FrameScratchArena when available!) */
+    /* Scratch buffer for Pass 2 Y-sorted items (uses full FrameScratchArena when available!) */
     DrawItem stack_items[RENDER_SW_MAX_DRAW_ITEMS];
     DrawItem *items = stack_items;
+    uint32_t max_items = RENDER_SW_MAX_DRAW_ITEMS;
+    uint32_t max_prop_items;
+    uint32_t reserved_dyn = (uint32_t)(MAX_LOCAL_PLAYERS + MAX_TOTAL_NPCS + MAX_ENEMIES + 8U);
     uint32_t item_count = 0U;
 
     if (ctx->scratch_arena.base != NULL &&
         ctx->scratch_arena.capacity >= sizeof(DrawItem) * RENDER_SW_MAX_DRAW_ITEMS) {
         MemoryArena local_scratch = ctx->scratch_arena;
+        uint32_t scratch_cap = (uint32_t)(local_scratch.capacity / sizeof(DrawItem));
+        if (scratch_cap > 768U) {
+            scratch_cap = 768U;
+        }
         arena_reset(&local_scratch);
         items = (DrawItem *)arena_alloc(
             &local_scratch,
-            sizeof(DrawItem) * RENDER_SW_MAX_DRAW_ITEMS,
+            (size_t)scratch_cap * sizeof(DrawItem),
             4U
         );
-        if (items == NULL) {
+        if (items != NULL) {
+            max_items = scratch_cap;
+        } else {
             items = stack_items;
+            max_items = RENDER_SW_MAX_DRAW_ITEMS;
         }
+    }
+    if (max_items > reserved_dyn) {
+        max_prop_items = max_items - reserved_dyn;
+    } else {
+        max_prop_items = max_items / 4U;
     }
 
     if (vp->player_id < MAX_LOCAL_PLAYERS) {
@@ -3477,9 +3620,9 @@ static void rsw_render_single_viewport(
                 }
             }
 
-            /* Queue tall props for Pass 2 Y-sorting */
+            /* Queue tall props for Pass 2 Y-sorting (never starve dynamic entities!) */
             if ((tid == TILE_PILLAR || tid == TILE_TREE || tid == TILE_SIGNPOST) &&
-                item_count < RENDER_SW_MAX_DRAW_ITEMS) {
+                item_count < max_prop_items) {
                 int32_t wy = ty * TILE_UNITS + (TILE_UNITS - 1);
                 DrawItem *it = &items[item_count++];
                 it->kind = (uint8_t)DRAW_ITEM_PROP;
@@ -3489,7 +3632,7 @@ static void rsw_render_single_viewport(
                 it->index = 0U;
                 it->extra = tid;
                 it->lum_scale = lum;
-                it->sort_key = ((uint32_t)it->elevation_z << 16) | (uint16_t)(wy & 0xFFFF);
+                it->sort_key = rsw_make_sort_key(it->elevation_z, wy);
             }
         }
     }
@@ -3502,9 +3645,10 @@ static void rsw_render_single_viewport(
             int32_t by0 = vp_cy + ((int32_t)b->y0 * RENDER_SW_TILE_PX - cam_px_y);
             int32_t bw  = ((int32_t)(b->x1 - b->x0 + 1)) * RENDER_SW_TILE_PX;
             int32_t bh  = ((int32_t)(b->y1 - b->y0 + 1)) * RENDER_SW_TILE_PX;
-            /* Under-deck shadow band + crisp 4-px southern overhang shadow */
-            rsw_rect_blend_clip(st->fb, r, bx0 + 2, by0,      bw, bh, RSW_COL_OUTLINE_IND, 76U);
-            rsw_rect_blend_clip(st->fb, r, bx0 + 2, by0 + bh, bw, 3,  RSW_COL_OUTLINE_IND, 60U);
+            /* Soft under-deck cast shadow + feathered southern overhang onto the river */
+            rsw_rect_blend_clip(st->fb, r, bx0 + 2, by0,      bw, bh,     RSW_COL_OUTLINE_IND, 84U);
+            rsw_rect_blend_clip(st->fb, r, bx0 + 2, by0 + bh, bw, 3,      RSW_COL_OUTLINE_IND, 64U);
+            rsw_rect_blend_clip(st->fb, r, bx0 + 3, by0 + bh + 3, bw - 2, 2, RSW_COL_OUTLINE_IND, 34U);
         }
     }
 
@@ -3598,57 +3742,10 @@ static void rsw_render_single_viewport(
     }
 
     /* ------------------------------------------------------------------
-     * PASS 2: Collect Visible Entities, Insertion Sort (elev<<16)|world_y
+     * PASS 2: Collect Visible Entities (Players/Enemies/NPCs FIRST!),
+     *         Insertion Sort (elev<<16)|world_y
      * ------------------------------------------------------------------ */
-    for (i = 0U; i < MAX_LOOT_PILES && item_count < RENDER_SW_MAX_DRAW_ITEMS; i++) {
-        const LootPile *lp = &ctx->loot[i];
-        if (!lp->active || lp->room_id != vp->room_id) {
-            continue;
-        }
-        if (is_dungeon) {
-            int32_t dx = (int32_t)lp->tile_x - pl_tx;
-            int32_t dy = (int32_t)lp->tile_y - pl_ty;
-            if (dx * dx + dy * dy > torch_r2) { continue; }
-        }
-        {
-            int32_t wy = (int32_t)lp->tile_y * TILE_UNITS + 200;
-            DrawItem *it = &items[item_count++];
-            it->kind = (uint8_t)DRAW_ITEM_LOOT;
-            it->world_x = (int32_t)lp->tile_x * TILE_UNITS + 128;
-            it->world_y = wy;
-            it->elevation_z = lp->elevation_z;
-            it->index = (uint16_t)i;
-            it->extra = 0U;
-            it->lum_scale = 255U;
-            it->sort_key = ((uint32_t)it->elevation_z << 16) | (uint16_t)(wy & 0xFFFF);
-        }
-    }
-
-    for (i = 0U; i < MAX_TRAPS && item_count < RENDER_SW_MAX_DRAW_ITEMS; i++) {
-        const TrapEntry *tr = &ctx->traps[i];
-        if (!tr->active || tr->room_id != vp->room_id) {
-            continue;
-        }
-        if (is_dungeon) {
-            int32_t dx = (int32_t)tr->tile_x - pl_tx;
-            int32_t dy = (int32_t)tr->tile_y - pl_ty;
-            if (dx * dx + dy * dy > torch_r2) { continue; }
-        }
-        {
-            int32_t wy = (int32_t)tr->tile_y * TILE_UNITS + 160;
-            DrawItem *it = &items[item_count++];
-            it->kind = (uint8_t)DRAW_ITEM_TRAP;
-            it->world_x = (int32_t)tr->tile_x * TILE_UNITS + 128;
-            it->world_y = wy;
-            it->elevation_z = tr->elevation_z;
-            it->index = (uint16_t)i;
-            it->extra = 0U;
-            it->lum_scale = 255U;
-            it->sort_key = ((uint32_t)it->elevation_z << 16) | (uint16_t)(wy & 0xFFFF);
-        }
-    }
-
-    for (i = 0U; i < MAX_LOCAL_PLAYERS && item_count < RENDER_SW_MAX_DRAW_ITEMS; i++) {
+    for (i = 0U; i < MAX_LOCAL_PLAYERS && item_count < max_items; i++) {
         const Actor *a = &ctx->players[i];
         int32_t wx, wy;
         if ((a->actor_flags & 1U) == 0U || a->room_id != vp->room_id) {
@@ -3669,37 +3766,12 @@ static void rsw_render_single_viewport(
             it->index = (uint16_t)i;
             it->extra = 0U;
             it->lum_scale = 255U;
-            it->sort_key = ((uint32_t)it->elevation_z << 16) | (uint16_t)((wy + 224) & 0xFFFF);
-        }
-    }
-
-    for (i = 0U; i < MAX_TOTAL_NPCS && item_count < RENDER_SW_MAX_DRAW_ITEMS; i++) {
-        const Actor *a = &ctx->npcs[i];
-        int32_t wx, wy;
-        if ((a->actor_flags & 1U) == 0U || a->room_id != vp->room_id) {
-            continue;
-        }
-        if (is_dungeon) {
-            int32_t dx = (int32_t)a->tile_x - pl_tx;
-            int32_t dy = (int32_t)a->tile_y - pl_ty;
-            if (dx * dx + dy * dy > torch_r2) { continue; }
-        }
-        rsw_actor_world_pos(a, &wx, &wy);
-        {
-            DrawItem *it = &items[item_count++];
-            it->kind = (uint8_t)DRAW_ITEM_NPC;
-            it->world_x = wx + 128;
-            it->world_y = wy + 224;
-            it->elevation_z = a->elevation_z;
-            it->index = (uint16_t)i;
-            it->extra = 0U;
-            it->lum_scale = 255U;
-            it->sort_key = ((uint32_t)it->elevation_z << 16) | (uint16_t)((wy + 224) & 0xFFFF);
+            it->sort_key = rsw_make_sort_key(it->elevation_z, wy + 224);
         }
     }
 
     /* HARD LAW: ZERO live Stalkers/mobs rendered outside logical torch radius! */
-    for (i = 0U; i < MAX_ENEMIES && item_count < RENDER_SW_MAX_DRAW_ITEMS; i++) {
+    for (i = 0U; i < MAX_ENEMIES && item_count < max_items; i++) {
         const Actor *a = &ctx->enemies[i];
         int32_t wx, wy;
         if ((a->actor_flags & 1U) == 0U || a->room_id != vp->room_id) {
@@ -3720,17 +3792,106 @@ static void rsw_render_single_viewport(
             it->index = (uint16_t)i;
             it->extra = 0U;
             it->lum_scale = 255U;
-            it->sort_key = ((uint32_t)it->elevation_z << 16) | (uint16_t)((wy + 224) & 0xFFFF);
+            it->sort_key = rsw_make_sort_key(it->elevation_z, wy + 224);
+        }
+    }
+
+    for (i = 0U; i < MAX_TOTAL_NPCS && item_count < max_items; i++) {
+        const Actor *a = &ctx->npcs[i];
+        int32_t wx, wy;
+        if ((a->actor_flags & 1U) == 0U || a->room_id != vp->room_id) {
+            continue;
+        }
+        if (is_dungeon) {
+            int32_t dx = (int32_t)a->tile_x - pl_tx;
+            int32_t dy = (int32_t)a->tile_y - pl_ty;
+            if (dx * dx + dy * dy > torch_r2) { continue; }
+        }
+        rsw_actor_world_pos(a, &wx, &wy);
+        {
+            DrawItem *it = &items[item_count++];
+            it->kind = (uint8_t)DRAW_ITEM_NPC;
+            it->world_x = wx + 128;
+            it->world_y = wy + 224;
+            it->elevation_z = a->elevation_z;
+            it->index = (uint16_t)i;
+            it->extra = 0U;
+            it->lum_scale = 255U;
+            it->sort_key = rsw_make_sort_key(it->elevation_z, wy + 224);
+        }
+    }
+
+    for (i = 0U; i < MAX_LOOT_PILES && item_count < max_items; i++) {
+        const LootPile *lp = &ctx->loot[i];
+        if (!lp->active || lp->room_id != vp->room_id) {
+            continue;
+        }
+        if (is_dungeon) {
+            int32_t dx = (int32_t)lp->tile_x - pl_tx;
+            int32_t dy = (int32_t)lp->tile_y - pl_ty;
+            if (dx * dx + dy * dy > torch_r2) { continue; }
+        }
+        {
+            int32_t wy = (int32_t)lp->tile_y * TILE_UNITS + 200;
+            DrawItem *it = &items[item_count++];
+            it->kind = (uint8_t)DRAW_ITEM_LOOT;
+            it->world_x = (int32_t)lp->tile_x * TILE_UNITS + 128;
+            it->world_y = wy;
+            it->elevation_z = lp->elevation_z;
+            it->index = (uint16_t)i;
+            it->extra = 0U;
+            it->lum_scale = 255U;
+            it->sort_key = rsw_make_sort_key(it->elevation_z, wy);
+        }
+    }
+
+    for (i = 0U; i < MAX_TRAPS && item_count < max_items; i++) {
+        const TrapEntry *tr = &ctx->traps[i];
+        if (!tr->active || tr->room_id != vp->room_id) {
+            continue;
+        }
+        if (is_dungeon) {
+            int32_t dx = (int32_t)tr->tile_x - pl_tx;
+            int32_t dy = (int32_t)tr->tile_y - pl_ty;
+            if (dx * dx + dy * dy > torch_r2) { continue; }
+        }
+        {
+            int32_t wy = (int32_t)tr->tile_y * TILE_UNITS + 160;
+            DrawItem *it = &items[item_count++];
+            it->kind = (uint8_t)DRAW_ITEM_TRAP;
+            it->world_x = (int32_t)tr->tile_x * TILE_UNITS + 128;
+            it->world_y = wy;
+            it->elevation_z = tr->elevation_z;
+            it->index = (uint16_t)i;
+            it->extra = 0U;
+            it->lum_scale = 255U;
+            it->sort_key = rsw_make_sort_key(it->elevation_z, wy);
         }
     }
 
     rsw_insertion_sort_items(items, item_count);
 
-    for (i = 0U; i < item_count; i++) {
-        const DrawItem *it = &items[i];
-        int32_t elev_off = (int32_t)it->elevation_z * 6;
-        int32_t fsx = vp_cx + ((it->world_x >> 4) - cam_px_x);
-        int32_t fsy = vp_cy + ((it->world_y >> 4) - cam_px_y) - elev_off;
+    {
+        uint32_t bridges_drawn_mask = 0U;
+        for (i = 0U; i < item_count; i++) {
+            const DrawItem *it = &items[i];
+            int32_t elev_off = (int32_t)it->elevation_z * 6;
+            int32_t fsx = vp_cx + ((it->world_x >> 4) - cam_px_x);
+            int32_t fsy = vp_cy + ((it->world_y >> 4) - cam_px_y) - elev_off;
+
+            /* Draw elevated BridgeSpan decks ABOVE z<upper_z actors and UNDER z>=upper_z actors! */
+            if (tpl != NULL && tpl->bridges != NULL) {
+                uint32_t bi;
+                for (bi = 0U; bi < tpl->bridge_count && bi < 32U; bi++) {
+                    if ((bridges_drawn_mask & (1U << bi)) == 0U &&
+                        it->elevation_z >= tpl->bridges[bi].upper_z) {
+                        rsw_draw_bridge_span_clip(st, ctx, r, &tpl->bridges[bi],
+                                                  vp_cx, vp_cy, cam_px_x, cam_px_y,
+                                                  av, tod_tint, tod_str);
+                        bridges_drawn_mask |= (1U << bi);
+                    }
+                }
+            }
 
         if (it->kind == DRAW_ITEM_PROP) {
 #ifndef RELIC_RSW_STANDALONE
@@ -3829,6 +3990,18 @@ static void rsw_render_single_viewport(
             rsw_draw_enemy(st->fb, r, fsx, fsy, en, st->frame_count);
 #endif
         }
+        }
+        /* Flush any remaining BridgeSpans when no actor reached their upper_z */
+        if (tpl != NULL && tpl->bridges != NULL) {
+            uint32_t bi;
+            for (bi = 0U; bi < tpl->bridge_count; bi++) {
+                if (bi >= 32U || (bridges_drawn_mask & (1U << bi)) == 0U) {
+                    rsw_draw_bridge_span_clip(st, ctx, r, &tpl->bridges[bi],
+                                              vp_cx, vp_cy, cam_px_x, cam_px_y,
+                                              av, tod_tint, tod_str);
+                }
+            }
+        }
     }
 
     /* Active particles */
@@ -3852,27 +4025,8 @@ static void rsw_render_single_viewport(
     }
 
     /* ------------------------------------------------------------------
-     * PASS 3: Bridge Deck Overlays (drawn ABOVE z=0 actors!), Vignette, HUD
+     * PASS 3: Dread Vignette & HUD (Bridge decks now layered in Pass 2!)
      * ------------------------------------------------------------------ */
-    if (tpl != NULL && tpl->bridges != NULL) {
-        for (i = 0U; i < tpl->bridge_count; i++) {
-            const BridgeSpan *b = &tpl->bridges[i];
-            int32_t bx, by;
-            for (by = (int32_t)b->y0; by <= (int32_t)b->y1; by++) {
-                for (bx = (int32_t)b->x0; bx <= (int32_t)b->x1; bx++) {
-                    int32_t sx = vp_cx + (bx * RENDER_SW_TILE_PX - cam_px_x);
-                    int32_t sy = vp_cy + (by * RENDER_SW_TILE_PX - cam_px_y) - ((int32_t)b->upper_z * 6);
-#ifndef RELIC_RSW_STANDALONE
-                    if (!rsw_draw_tile_16x16_rpak(st, ctx->assets, r, sx, sy, b->deck_tile_id, TILE_VOID, bx, by, 0U, av, tod_tint, tod_str, 255U, false)) {
-                        rsw_draw_tile_16x16(st, r, sx, sy, b->deck_tile_id, bx, by, 0U, av, tod_tint, tod_str, 255U, false);
-                    }
-#else
-                    rsw_draw_tile_16x16(st, r, sx, sy, b->deck_tile_id, bx, by, 0U, av, tod_tint, tod_str, 255U, false);
-#endif
-                }
-            }
-        }
-    }
 
     /* Subtle crimson dread corner vignette when Stalker is hunting */
     if (av != NULL && av->stalker_heartbeat > 0U && ctx->stalker_tension > 64U) {

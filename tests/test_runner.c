@@ -729,7 +729,7 @@ static int test_btn_dash(void) {
     TEST_ASSERT(ctx->players[0].state == STATE_DASH, "BTN_DASH + BTN_RIGHT must trigger STATE_DASH immediately");
     TEST_ASSERT(ctx->players[0].step_speed == STEP_SPEED_DASH, "BTN_DASH must use STEP_SPEED_DASH (40U)");
     TEST_ASSERT(ctx->players[0].tile_x == start_x + 1, "BTN_DASH must immediately reserve next tile");
-    TEST_ASSERT(ctx->players[0].dash_cooldown == DASH_COOLDOWN_TICKS, "BTN_DASH must apply 24-tick cooldown");
+    TEST_ASSERT(ctx->players[0].dash_cooldown == 14U, "BTN_DASH must apply snappy 14-tick cooldown");
 
     /* Exact 6 advance ticks at STEP_SPEED_DASH = 40 (240 -> 0) after launch tick */
     pads[0] = 0U;
