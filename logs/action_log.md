@@ -275,3 +275,27 @@ All timestamps are UTC. Secrets, tokens, credentials, and raw private chain-of-t
 - `assets_src/maps/dungeon_f1.json`, `src/core/world_maps.c`, `src/core/npc_data.c`
 - `builds/v3/*`, `index.html`, `Makefile`, `docs/media/{title,customize,village,split4}.png`
 - `logs/sessions/session_002_v2_mobile_and_rpak.md`, `logs/action_log.md`
+
+---
+
+## Session 003 — 2026-12-30T06:51:29Z–07:03:20Z (`builds/v4/`: 15-Pack Audit & OKLab Native C99 4bpp Ingestion)
+
+### High-Level Rationale
+- Pulled `origin/main` (`805cf2a`) with 15 uploaded packs (43.24 MB, 18,994 files).
+- Saved `docs/07_ASSET_AND_AUDIO_INGESTION.md`, added Rule 17 to `AGENTS.md` (mirrored to `docs/05_AI_RULES_AND_GUARDRAILS.md`), and updated `.gitignore`.
+- Audited all 15 packs via 2 parallel subagents → `docs/ASSETS_LICENSES.md` and `docs/INGESTION_PLAN.md` (strictly rejected all `Isometric/` folders).
+- Built `tools/ingest_packs.py` (pure Python 3 + PIL, exact OKLab perceptual quantization, RGB565 matching, binary alpha, foot-anchor snapping) and transcoded 19 high-impact real hand-drawn assets into `builds/v4/assets_tier1.rpak` (`212.07 KB`, 27.1% RLE4 ratio).
+- Fixed `tools/export_previews.c` & `src/hal/hal_pc_sdl.c` hardcoded `.rpak` path from `builds/v1/` → `builds/v4/`.
+
+### Verification Gates (All Exit 0)
+- `make audit`: **PASS: zero forbidden symbols**
+- `make test` & `make san` (ASan/UBSan): **ALL UNIT TESTS PASSED**
+- `make previews` & `make wasm` (`BUILD_VER=v4`): **`builds/v4/` built (`812 KB` total)**
+- Visually inspected `build/ingestion_audit/original_vs_c99_4bpp_8x.png` and all refreshed `docs/media/*.png` `v4` screenshots (transparent signpost, real braziers, real stone pillars, real dungeon stone/bricks, real CraftPix Slimes & Vampires!).
+
+### Files Created / Modified
+- `docs/07_ASSET_AND_AUDIO_INGESTION.md`, `docs/ASSETS_LICENSES.md`, `docs/INGESTION_PLAN.md`
+- `AGENTS.md`, `docs/05_AI_RULES_AND_GUARDRAILS.md`, `.gitignore`, `Makefile`, `index.html`
+- `tools/ingest_packs.py`, `tools/export_previews.c`, `src/hal/hal_pc_sdl.c`
+- `assets_src/tier1_16px/*` (19 ingested slots), `builds/v4/*`, `docs/media/{title,customize,village,split4}.png`
+- `logs/INDEX.md`, `logs/action_log.md`, `logs/sessions/session_003_v4_pack_ingestion.md`

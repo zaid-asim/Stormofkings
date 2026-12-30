@@ -1,7 +1,7 @@
 CC        ?= gcc
 EMCC      ?= emcc
 PYTHON    ?= python3
-BUILD_VER ?= v3
+BUILD_VER ?= v4
 WASM_DIR  := builds/$(BUILD_VER)
 
 C99_FLAGS := -std=c99 -Wall -Wextra -Werror -pedantic -Wconversion -Wshadow -O2

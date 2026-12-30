@@ -136,7 +136,7 @@ int main(void) {
     audio_init(amem, audio_state_size(), 22050U, 2U);
 
     uint8_t *rpak = NULL;
-    FILE *f = fopen("builds/v1/assets_tier1.rpak", "rb");
+    FILE *f = fopen("builds/v4/assets_tier1.rpak", "rb");
     if (f != NULL) {
         fseek(f, 0, SEEK_END);
         long sz = ftell(f);

@@ -24,3 +24,9 @@ Thumbs.db
 !builds/v*/**
 !index.html
 !.nojekyll
+
+# Raw external asset/audio packs & ingestion audits (NEVER commit raw packs)
+raw_packs/
+build/raw_unpacked/
+build/ingestion_audit/
+build/audio_audit/

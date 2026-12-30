@@ -1,0 +1,880 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <title>Zaid Asim</title>
+  <style>
+    :root {
+      --bg: #121016;
+      --panel: #1f1b24;
+      --panel-elev: #28232f;
+      --border: #4a4138;
+      --gold: #d9a74a;
+      --gold-hi: #f0cb75;
+      --text: #ece6d8;
+      --muted: #9e9689;
+      --safe-t: env(safe-area-inset-top, 0px);
+      --safe-r: env(safe-area-inset-right, 0px);
+      --safe-b: env(safe-area-inset-bottom, 0px);
+      --safe-l: env(safe-area-inset-left, 0px);
+    }
+    * {
+      box-sizing: border-box;
+      user-select: none;
+      -webkit-user-select: none;
+      -webkit-touch-callout: none;
+      -webkit-tap-highlight-color: transparent;
+    }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100vh;
+      height: 100dvh;
+      background: var(--bg);
+      color: var(--text);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      overflow: hidden;
+      overscroll-behavior: none;
+    }
+    body {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: var(--safe-t) var(--safe-r) var(--safe-b) var(--safe-l);
+    }
+    .topbar {
+      width: 100%;
+      max-width: 1080px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 6px 10px;
+      gap: 6px;
+      font-size: 13px;
+      flex-shrink: 0;
+    }
+    .title {
+      color: var(--gold);
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      font-size: 15px;
+      white-space: nowrap;
+    }
+    .controls {
+      display: flex;
+      gap: 4px;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: flex-end;
+    }
+    button.btn, a.btn {
+      background: var(--panel);
+      color: var(--text);
+      border: 1px solid var(--border);
+      padding: 4px 8px;
+      font: inherit;
+      font-size: 11px;
+      cursor: pointer;
+      text-decoration: none;
+      white-space: nowrap;
+      line-height: 1.2;
+    }
+    button.btn:hover, a.btn:hover { border-color: var(--gold); }
+    button.btn.active {
+      background: var(--gold);
+      color: #1a1423;
+      border-color: var(--gold-hi);
+      font-weight: 700;
+    }
+    .play-area {
+      flex: 1;
+      width: 100%;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+    }
+    .stage {
+      position: relative;
+      flex: 1;
+      width: 100%;
+      min-height: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 4px 8px;
+    }
+    canvas#game {
+      image-rendering: pixelated;
+      image-rendering: crisp-edges;
+      border: 2px solid var(--border);
+      background: #0b090e;
+      max-width: 100%;
+      max-height: 100%;
+      aspect-ratio: 4 / 3;
+      width: auto;
+      height: 100%;
+      object-fit: contain;
+      touch-action: none;
+    }
+    .loader {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      background: rgba(18, 16, 22, 0.92);
+      color: var(--gold);
+      font-size: 13px;
+      letter-spacing: 0.06em;
+      pointer-events: none;
+      transition: opacity 0.2s ease;
+    }
+    .loader.hidden {
+      opacity: 0;
+      visibility: hidden;
+    }
+    .loader-sub {
+      color: var(--muted);
+      font-size: 11px;
+    }
+    .hint {
+      color: var(--muted);
+      font-size: 11px;
+      padding: 4px 10px 8px;
+      text-align: center;
+      max-width: 1080px;
+      line-height: 1.4;
+      flex-shrink: 0;
+    }
+    .gp-status {
+      color: var(--gold);
+    }
+
+    /* Touch Controls */
+    .touch-pad {
+      display: none;
+      width: 100%;
+      max-width: 560px;
+      justify-content: space-between;
+      align-items: center;
+      padding: 8px 14px 12px;
+      gap: 10px;
+      flex-shrink: 0;
+      touch-action: none;
+    }
+    body.touch-on .touch-pad { display: flex; }
+    body.touch-on .hint { display: none; }
+    body.touch-off .touch-pad { display: none; }
+
+    .dpad-wrap {
+      position: relative;
+      width: 148px;
+      height: 148px;
+      flex-shrink: 0;
+      touch-action: none;
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      grid-template-rows: repeat(3, 1fr);
+      gap: 3px;
+      padding: 2px;
+      border-radius: 50%;
+      background: rgba(31, 27, 36, 0.65);
+      border: 1px solid rgba(74, 65, 56, 0.65);
+    }
+    .dpad-cell {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      border-radius: 8px;
+      background: rgba(40, 35, 47, 0.9);
+      border: 2px solid var(--border);
+      color: var(--text);
+      font-weight: 700;
+      font-size: 15px;
+      pointer-events: none;
+    }
+    .dpad-cell.center {
+      border-radius: 50%;
+      background: rgba(24, 20, 29, 0.85);
+      border-color: rgba(74, 65, 56, 0.5);
+    }
+    .dpad-cell.pressed {
+      background: var(--gold);
+      color: #1a1423;
+      border-color: var(--gold-hi);
+    }
+
+    .mid-pad {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+    .sys-row {
+      display: flex;
+      gap: 6px;
+    }
+    .action-cluster {
+      display: grid;
+      grid-template-columns: auto auto;
+      grid-template-rows: auto auto;
+      gap: 8px;
+      align-items: center;
+      justify-items: center;
+      flex-shrink: 0;
+    }
+    .tbtn {
+      background: rgba(40, 35, 47, 0.92);
+      color: var(--text);
+      border: 2px solid var(--border);
+      border-radius: 8px;
+      font: inherit;
+      font-weight: 700;
+      font-size: 14px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      touch-action: none;
+      cursor: pointer;
+    }
+    .tbtn.round {
+      width: 60px;
+      height: 60px;
+      border-radius: 50%;
+      font-size: 16px;
+    }
+    .tbtn.btn-a {
+      grid-column: 2;
+      grid-row: 1;
+      border-color: #7c6638;
+    }
+    .tbtn.btn-b {
+      grid-column: 1;
+      grid-row: 2;
+    }
+    .tbtn.btn-dash {
+      grid-column: 1 / span 2;
+      grid-row: 1;
+      justify-self: start;
+      width: 58px;
+      height: 36px;
+      border-radius: 18px;
+      font-size: 11px;
+      letter-spacing: 0.04em;
+      margin-bottom: 18px;
+    }
+    .tbtn.small {
+      padding: 8px 10px;
+      font-size: 10px;
+      letter-spacing: 0.05em;
+      border-radius: 12px;
+      min-width: 50px;
+    }
+    .tbtn.pressed {
+      background: var(--gold);
+      color: #1a1423;
+      border-color: var(--gold-hi);
+      transform: scale(0.96);
+    }
+
+    @media (max-width: 720px) {
+      canvas#game {
+        width: 100%;
+        height: auto;
+      }
+      .title { font-size: 13px; }
+      button.btn, a.btn { padding: 4px 6px; font-size: 10px; }
+    }
+
+    /* Landscape phones / short viewports: place touch controls side-by-side around canvas */
+    @media (orientation: landscape) and (max-height: 540px) {
+      body.touch-on .play-area {
+        flex-direction: row;
+        align-items: center;
+        justify-content: space-between;
+        padding: 0 8px 4px;
+      }
+      body.touch-on .touch-pad {
+        display: contents;
+      }
+      body.touch-on .dpad-wrap {
+        order: 1;
+        width: 132px;
+        height: 132px;
+        margin-left: 4px;
+      }
+      body.touch-on .stage {
+        order: 2;
+        height: 100%;
+        padding: 2px 6px calc(38px + var(--safe-b));
+      }
+      body.touch-on canvas#game {
+        width: auto;
+        height: 100%;
+      }
+      body.touch-on .action-cluster {
+        order: 3;
+        margin-right: 4px;
+      }
+      body.touch-on .mid-pad {
+        position: fixed;
+        bottom: calc(6px + var(--safe-b));
+        left: 50%;
+        transform: translateX(-50%);
+        flex-direction: row;
+        z-index: 5;
+      }
+      body.touch-on .tbtn.round {
+        width: 52px;
+        height: 52px;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="topbar">
+    <span class="title">Zaid Asim</span>
+    <div class="controls">
+      <button class="btn active" data-p="1">1P</button>
+      <button class="btn" data-p="2">2P</button>
+      <button class="btn" data-p="3">3P</button>
+      <button class="btn" data-p="4">4P</button>
+      <button class="btn" id="btn-audio">Audio: On</button>
+      <button class="btn" id="btn-touch">Touch: Auto</button>
+      <button class="btn" id="btn-fs">Fullscreen</button>
+      <a class="btn" href="../../index.html">Builds</a>
+    </div>
+  </div>
+
+  <div class="play-area">
+    <div class="stage">
+      <canvas id="game" width="320" height="240"></canvas>
+      <div class="loader" id="loader">
+        <div>Loading Zaid Asim...</div>
+        <div class="loader-sub" id="loader-status">Initializing runtime</div>
+      </div>
+    </div>
+
+    <div class="touch-pad" id="touch-pad">
+      <div class="dpad-wrap" id="dpad" aria-label="Directional Pad">
+        <div></div>
+        <div class="dpad-cell" data-dir="1">&#9650;</div>
+        <div></div>
+        <div class="dpad-cell" data-dir="4">&#9664;</div>
+        <div class="dpad-cell center"></div>
+        <div class="dpad-cell" data-dir="8">&#9654;</div>
+        <div></div>
+        <div class="dpad-cell" data-dir="2">&#9660;</div>
+        <div></div>
+      </div>
+
+      <div class="mid-pad">
+        <div class="sys-row">
+          <button class="tbtn small" data-bit="128">SEL</button>
+          <button class="tbtn small" data-bit="64">START</button>
+        </div>
+      </div>
+
+      <div class="action-cluster">
+        <button class="tbtn btn-dash" id="btn-dash">DASH</button>
+        <button class="tbtn round btn-b" data-bit="32">B</button>
+        <button class="tbtn round btn-a" data-bit="16">A</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="hint">
+    P1: WASD + F/Space/E/Z(A) G/Q/X(B) Tab/Esc(Start) `/C(Sel) &middot;
+    P2: IJKL + U(A) O(B) P(Start) &middot;
+    P3: Arrows + RCtrl(A) RShift(B) Enter(Start) &middot;
+    P4: Num8456 + 7(A) 9(B) 0(Start) &middot;
+    Double-tap Dir: Dash &middot;
+    Gamepad: Auto (up to 4) &middot;
+    Touch toggle in top bar
+    <span class="gp-status" id="gp-status"></span>
+  </div>
+
+  <script>
+    (function() {
+      'use strict';
+
+      var BIT_UP = 1, BIT_DOWN = 2, BIT_LEFT = 4, BIT_RIGHT = 8;
+      var BIT_A = 16, BIT_B = 32, BIT_START = 64, BIT_SELECT = 128;
+
+      function vibrate(ms) {
+        if (navigator.vibrate) {
+          try { navigator.vibrate(ms); } catch (e) {}
+        }
+      }
+
+      /* Audio Bridge */
+      window.RelicAudio = {
+        ctx: null,
+        node: null,
+        muted: false,
+        init: function() {
+          if (this.ctx) {
+            if (this.ctx.state === 'suspended') {
+              this.ctx.resume().catch(function() {});
+            }
+            return;
+          }
+          var AC = window.AudioContext || window.webkitAudioContext;
+          if (!AC) return;
+          this.ctx = new AC({ sampleRate: 22050 });
+          var self = this;
+          var bufSize = 512;
+          this.node = this.ctx.createScriptProcessor(bufSize, 0, 2);
+          this.node.onaudioprocess = function(e) {
+            var outL = e.outputBuffer.getChannelData(0);
+            var outR = e.outputBuffer.getChannelData(1);
+            if (self.muted || !window.Module || !Module._wasm_audio_pull) {
+              outL.fill(0);
+              outR.fill(0);
+              return;
+            }
+            var ptr = Module._wasm_audio_pull(bufSize);
+            var heap = Module.HEAP16;
+            var base = ptr >> 1;
+            for (var i = 0; i < bufSize; i++) {
+              outL[i] = heap[base + i * 2] / 32768.0;
+              outR[i] = heap[base + i * 2 + 1] / 32768.0;
+            }
+          };
+          this.node.connect(this.ctx.destination);
+        },
+        toggleMute: function() {
+          this.muted = !this.muted;
+          return this.muted;
+        }
+      };
+
+      /* Unified Input Merger: Keyboard + Touch + Dash Pulse + Gamepad */
+      window.RelicKeys = new Int32Array(4);
+      var kbKeys = new Int32Array(4);
+      var gpKeys = new Int32Array(4);
+      var touchDirBit = 0;
+      var touchBtnBits = 0;
+      var dashDirBit = 0;
+      var lastDirBit = BIT_DOWN;
+
+      function syncKeys() {
+        window.RelicKeys[0] = kbKeys[0] | touchDirBit | touchBtnBits | dashDirBit | gpKeys[0];
+        window.RelicKeys[1] = kbKeys[1] | gpKeys[1];
+        window.RelicKeys[2] = kbKeys[2] | gpKeys[2];
+        window.RelicKeys[3] = kbKeys[3] | gpKeys[3];
+      }
+
+      /* Keyboard */
+      var keyMap = {
+        'KeyW': [0, BIT_UP], 'KeyS': [0, BIT_DOWN], 'KeyA': [0, BIT_LEFT], 'KeyD': [0, BIT_RIGHT],
+        'KeyF': [0, BIT_A], 'Space': [0, BIT_A], 'KeyE': [0, BIT_A], 'KeyZ': [0, BIT_A],
+        'KeyG': [0, BIT_B], 'KeyQ': [0, BIT_B], 'KeyX': [0, BIT_B],
+        'Tab': [0, BIT_START], 'Escape': [0, BIT_START],
+        'Backquote': [0, BIT_SELECT], 'KeyC': [0, BIT_SELECT],
+
+        'KeyI': [1, BIT_UP], 'KeyK': [1, BIT_DOWN], 'KeyJ': [1, BIT_LEFT], 'KeyL': [1, BIT_RIGHT],
+        'KeyU': [1, BIT_A], 'KeyO': [1, BIT_B], 'KeyP': [1, BIT_START],
+
+        'ArrowUp': [2, BIT_UP], 'ArrowDown': [2, BIT_DOWN], 'ArrowLeft': [2, BIT_LEFT], 'ArrowRight': [2, BIT_RIGHT],
+        'ControlRight': [2, BIT_A], 'ShiftRight': [2, BIT_B], 'Enter': [2, BIT_START],
+
+        'Numpad8': [3, BIT_UP], 'Numpad5': [3, BIT_DOWN], 'Numpad4': [3, BIT_LEFT], 'Numpad6': [3, BIT_RIGHT],
+        'Numpad7': [3, BIT_A], 'Numpad9': [3, BIT_B], 'Numpad0': [3, BIT_START]
+      };
+
+      window.addEventListener('keydown', function(e) {
+        if (window.RelicAudio) window.RelicAudio.init();
+        var m = keyMap[e.code];
+        if (m) {
+          e.preventDefault();
+          kbKeys[m[0]] |= m[1];
+          if (m[0] === 0 && (m[1] & (BIT_UP | BIT_DOWN | BIT_LEFT | BIT_RIGHT))) {
+            lastDirBit = m[1];
+          }
+          syncKeys();
+        }
+      }, { passive: false });
+
+      window.addEventListener('keyup', function(e) {
+        var m = keyMap[e.code];
+        if (m) {
+          e.preventDefault();
+          kbKeys[m[0]] &= ~m[1];
+          syncKeys();
+        }
+      }, { passive: false });
+
+      window.addEventListener('blur', function() {
+        kbKeys.fill(0);
+        if (typeof dpadPointerId !== 'undefined') dpadPointerId = null;
+        if (typeof setDpadDir === 'function') setDpadDir(0);
+        if (typeof activeBtnPointers !== 'undefined') {
+          activeBtnPointers.forEach(function(info) { info.btn.classList.remove('pressed'); });
+          activeBtnPointers.clear();
+        }
+        touchBtnBits = 0;
+        if (typeof stopDash === 'function') stopDash();
+        if (typeof dashPointerId !== 'undefined') dashPointerId = null;
+        if (typeof btnDash !== 'undefined' && btnDash) btnDash.classList.remove('pressed');
+        syncKeys();
+      });
+
+      window.addEventListener('pointerdown', function() {
+        if (window.RelicAudio) window.RelicAudio.init();
+      });
+
+      /* Touch Controls Toggle (Auto / On / Off persisted in localStorage) */
+      var TOUCH_KEY = 'zaid_asim_touch_mode';
+      var touchMode = 'auto';
+      try {
+        var saved = localStorage.getItem(TOUCH_KEY);
+        if (saved === 'on' || saved === 'off' || saved === 'auto') {
+          touchMode = saved;
+        }
+      } catch (e) {}
+
+      function isTouchAuto() {
+        var coarse = window.matchMedia && window.matchMedia('(hover: none) and (pointer: coarse)').matches;
+        var narrow = window.innerWidth <= 720;
+        var hasTouch = ('ontouchstart' in window) || (navigator.maxTouchPoints > 0);
+        return coarse || (narrow && hasTouch) || (window.innerWidth <= 640);
+      }
+
+      var btnTouch = document.getElementById('btn-touch');
+      function applyTouchMode() {
+        var show = (touchMode === 'on') ? true : (touchMode === 'off' ? false : isTouchAuto());
+        document.body.classList.toggle('touch-on', show);
+        document.body.classList.toggle('touch-off', !show);
+        var label = touchMode === 'on' ? 'On' : (touchMode === 'off' ? 'Off' : 'Auto');
+        btnTouch.textContent = 'Touch: ' + label;
+        btnTouch.classList.toggle('active', touchMode === 'on');
+      }
+
+      btnTouch.addEventListener('click', function() {
+        touchMode = (touchMode === 'auto') ? 'on' : (touchMode === 'on' ? 'off' : 'auto');
+        try { localStorage.setItem(TOUCH_KEY, touchMode); } catch (e) {}
+        applyTouchMode();
+      });
+      window.addEventListener('resize', applyTouchMode);
+      applyTouchMode();
+
+      /* Slide-to-Steer Virtual D-Pad (independent pointerId tracking) */
+      var dpad = document.getElementById('dpad');
+      var dpadCells = {};
+      dpad.querySelectorAll('.dpad-cell[data-dir]').forEach(function(el) {
+        dpadCells[parseInt(el.getAttribute('data-dir'), 10)] = el;
+      });
+      var dpadPointerId = null;
+
+      function setDpadDir(bit) {
+        if (bit === touchDirBit) return;
+        touchDirBit = bit;
+        if (bit) {
+          lastDirBit = bit;
+          vibrate(8);
+        }
+        for (var k in dpadCells) {
+          var dirVal = parseInt(k, 10);
+          dpadCells[k].classList.toggle('pressed', dirVal === bit);
+        }
+        syncKeys();
+      }
+
+      function dpadDirFromPoint(clientX, clientY) {
+        var rect = dpad.getBoundingClientRect();
+        var cx = rect.left + rect.width / 2;
+        var cy = rect.top + rect.height / 2;
+        var dx = clientX - cx;
+        var dy = clientY - cy;
+        var dead = Math.min(rect.width, rect.height) * 0.14;
+        if (dx * dx + dy * dy < dead * dead) return 0;
+        if (Math.abs(dx) >= Math.abs(dy)) {
+          return dx > 0 ? BIT_RIGHT : BIT_LEFT;
+        }
+        return dy > 0 ? BIT_DOWN : BIT_UP;
+      }
+
+      dpad.addEventListener('pointerdown', function(e) {
+        e.preventDefault();
+        window.RelicAudio.init();
+        if (dpadPointerId !== null) return;
+        dpadPointerId = e.pointerId;
+        if (dpad.setPointerCapture) {
+          try { dpad.setPointerCapture(e.pointerId); } catch (err) {}
+        }
+        setDpadDir(dpadDirFromPoint(e.clientX, e.clientY));
+      });
+
+      dpad.addEventListener('pointermove', function(e) {
+        if (e.pointerId !== dpadPointerId) return;
+        e.preventDefault();
+        setDpadDir(dpadDirFromPoint(e.clientX, e.clientY));
+      });
+
+      function releaseDpad(e) {
+        if (e.pointerId !== dpadPointerId) return;
+        e.preventDefault();
+        dpadPointerId = null;
+        setDpadDir(0);
+      }
+      dpad.addEventListener('pointerup', releaseDpad);
+      dpad.addEventListener('pointercancel', releaseDpad);
+      dpad.addEventListener('lostpointercapture', releaseDpad);
+
+      /* Multi-touch Safe Action Buttons */
+      var activeBtnPointers = new Map();
+      function recomputeTouchBtns() {
+        var bits = 0;
+        activeBtnPointers.forEach(function(info) { bits |= info.bit; });
+        touchBtnBits = bits;
+        syncKeys();
+      }
+
+      document.querySelectorAll('.tbtn[data-bit]').forEach(function(btn) {
+        var bit = parseInt(btn.getAttribute('data-bit'), 10);
+        btn.addEventListener('pointerdown', function(e) {
+          e.preventDefault();
+          window.RelicAudio.init();
+          if (btn.setPointerCapture) {
+            try { btn.setPointerCapture(e.pointerId); } catch (err) {}
+          }
+          if (!activeBtnPointers.has(e.pointerId)) {
+            vibrate(10);
+          }
+          activeBtnPointers.set(e.pointerId, { bit: bit, btn: btn });
+          btn.classList.add('pressed');
+          recomputeTouchBtns();
+        });
+        var release = function(e) {
+          var info = activeBtnPointers.get(e.pointerId);
+          if (!info) return;
+          e.preventDefault();
+          activeBtnPointers.delete(e.pointerId);
+          var stillHeld = false;
+          activeBtnPointers.forEach(function(other) {
+            if (other.btn === info.btn) stillHeld = true;
+          });
+          if (!stillHeld) info.btn.classList.remove('pressed');
+          recomputeTouchBtns();
+        };
+        btn.addEventListener('pointerup', release);
+        btn.addEventListener('pointercancel', release);
+        btn.addEventListener('lostpointercapture', release);
+      });
+
+      /* Dedicated DASH Button: clean tap -> release -> tap pulse on current/last facing direction */
+      var btnDash = document.getElementById('btn-dash');
+      var dashPointerId = null;
+      var dashTimers = [];
+      var dashMinDone = false;
+
+      function clearDashTimers() {
+        for (var i = 0; i < dashTimers.length; i++) {
+          clearTimeout(dashTimers[i]);
+        }
+        dashTimers = [];
+      }
+
+      function stopDash() {
+        clearDashTimers();
+        dashDirBit = 0;
+        btnDash.classList.remove('pressed');
+        syncKeys();
+      }
+
+      btnDash.addEventListener('pointerdown', function(e) {
+        e.preventDefault();
+        window.RelicAudio.init();
+        if (dashPointerId !== null) return;
+        dashPointerId = e.pointerId;
+        if (btnDash.setPointerCapture) {
+          try { btnDash.setPointerCapture(e.pointerId); } catch (err) {}
+        }
+        vibrate(12);
+        btnDash.classList.add('pressed');
+        clearDashTimers();
+        dashMinDone = false;
+
+        var dir = touchDirBit || lastDirBit || BIT_DOWN;
+        /* Pulse 1: release briefly if already holding dir, then tap -> release -> tap */
+        dashDirBit = 0;
+        var savedTouch = touchDirBit;
+        if (savedTouch === dir) {
+          touchDirBit = 0;
+        }
+        syncKeys();
+
+        dashTimers.push(setTimeout(function() {
+          dashDirBit = dir;
+          syncKeys();
+        }, 34));
+
+        dashTimers.push(setTimeout(function() {
+          dashDirBit = 0;
+          syncKeys();
+        }, 84));
+
+        dashTimers.push(setTimeout(function() {
+          dashDirBit = dir;
+          if (savedTouch === dir && touchDirBit === 0 && dpadPointerId !== null) {
+            touchDirBit = dir;
+          }
+          syncKeys();
+        }, 134));
+
+        dashTimers.push(setTimeout(function() {
+          dashMinDone = true;
+          if (dashPointerId === null) {
+            stopDash();
+          }
+        }, 240));
+      });
+
+      function releaseDash(e) {
+        if (e.pointerId !== dashPointerId) return;
+        e.preventDefault();
+        dashPointerId = null;
+        btnDash.classList.remove('pressed');
+        if (dashMinDone) {
+          stopDash();
+        }
+      }
+      btnDash.addEventListener('pointerup', releaseDash);
+      btnDash.addEventListener('pointercancel', releaseDash);
+      btnDash.addEventListener('lostpointercapture', releaseDash);
+
+      /* Topbar Actions */
+      document.querySelectorAll('button[data-p]').forEach(function(btn) {
+        btn.addEventListener('click', function() {
+          var count = parseInt(btn.getAttribute('data-p'), 10);
+          document.querySelectorAll('button[data-p]').forEach(function(b) { b.classList.remove('active'); });
+          btn.classList.add('active');
+          if (window.Module && Module._wasm_set_players) {
+            Module._wasm_set_players(count);
+          }
+        });
+      });
+
+      document.getElementById('btn-audio').addEventListener('click', function() {
+        window.RelicAudio.init();
+        var muted = window.RelicAudio.toggleMute();
+        this.textContent = muted ? 'Audio: Off' : 'Audio: On';
+      });
+
+      var btnFs = document.getElementById('btn-fs');
+      function updateFsLabel() {
+        var active = Boolean(document.fullscreenElement || document.webkitFullscreenElement);
+        btnFs.textContent = active ? 'Exit FS' : 'Fullscreen';
+        btnFs.classList.toggle('active', active);
+      }
+      btnFs.addEventListener('click', function() {
+        var doc = document;
+        var el = doc.documentElement;
+        if (doc.fullscreenElement || doc.webkitFullscreenElement) {
+          var exitFn = doc.exitFullscreen || doc.webkitExitFullscreen;
+          if (exitFn) {
+            try { exitFn.call(doc); } catch (e) {}
+          }
+        } else {
+          var reqFn = el.requestFullscreen || el.webkitRequestFullscreen;
+          if (reqFn) {
+            try { reqFn.call(el); } catch (e) {}
+          }
+        }
+      });
+      document.addEventListener('fullscreenchange', updateFsLabel);
+      document.addEventListener('webkitfullscreenchange', updateFsLabel);
+
+      /* Web Gamepad API Polling (up to 4 controllers) */
+      var gpStatus = document.getElementById('gp-status');
+      var lastGpCount = 0;
+
+      function pollGamepads() {
+        var pads = navigator.getGamepads ? navigator.getGamepads() : [];
+        var connected = 0;
+        var changed = false;
+        var DEAD = 0.35;
+
+        for (var i = 0; i < 4; i++) {
+          var mask = 0;
+          var gp = pads ? pads[i] : null;
+          if (gp && gp.connected) {
+            connected++;
+            var b = gp.buttons || [];
+            if (b[12] && b[12].pressed) mask |= BIT_UP;
+            if (b[13] && b[13].pressed) mask |= BIT_DOWN;
+            if (b[14] && b[14].pressed) mask |= BIT_LEFT;
+            if (b[15] && b[15].pressed) mask |= BIT_RIGHT;
+            if (gp.axes && gp.axes.length >= 2) {
+              var ax = gp.axes[0];
+              var ay = gp.axes[1];
+              if (ay < -DEAD) mask |= BIT_UP;
+              else if (ay > DEAD) mask |= BIT_DOWN;
+              if (ax < -DEAD) mask |= BIT_LEFT;
+              else if (ax > DEAD) mask |= BIT_RIGHT;
+            }
+            if (b[0] && b[0].pressed) mask |= BIT_A;
+            if (b[1] && b[1].pressed) mask |= BIT_B;
+            if (b[2] && b[2].pressed) mask |= BIT_B;
+            if (b[9] && b[9].pressed) mask |= BIT_START;
+            if (b[8] && b[8].pressed) mask |= BIT_SELECT;
+          }
+          if (mask !== gpKeys[i]) {
+            gpKeys[i] = mask;
+            changed = true;
+          }
+        }
+
+        if (changed) {
+          syncKeys();
+        }
+        if (connected !== lastGpCount) {
+          lastGpCount = connected;
+          gpStatus.textContent = connected > 0 ? (' \u00b7 ' + connected + ' pad' + (connected > 1 ? 's' : '') + ' connected') : '';
+        }
+        requestAnimationFrame(pollGamepads);
+      }
+      requestAnimationFrame(pollGamepads);
+
+      /* Canvas Blitter & Loader */
+      var canvas = document.getElementById('game');
+      var ctx2d = canvas.getContext('2d', { alpha: false });
+      var imgData = ctx2d.createImageData(320, 240);
+      var loaderEl = document.getElementById('loader');
+      var loaderStatus = document.getElementById('loader-status');
+      var firstFrameSeen = false;
+
+      window.RelicBlitRGBA = function(rgbaPtr) {
+        if (!firstFrameSeen) {
+          firstFrameSeen = true;
+          loaderEl.classList.add('hidden');
+        }
+        var src = new Uint8ClampedArray(Module.HEAPU8.buffer, rgbaPtr, 320 * 240 * 4);
+        imgData.data.set(src);
+        ctx2d.putImageData(imgData, 0, 0);
+      };
+
+      window.Module = {
+        canvas: canvas,
+        locateFile: function(path) {
+          return path;
+        },
+        setStatus: function(text) {
+          if (text && !firstFrameSeen) {
+            loaderStatus.textContent = text;
+          }
+        }
+      };
+    })();
+  </script>
+  <script src="zaid_asim.js"></script>
+</body>
+</html>
