@@ -3,6 +3,7 @@
 
 #ifndef RELIC_RSW_STANDALONE
 #include "../assets/mod_assets.h"
+#include "../assets/asset_ids.h"
 #include "../core/world_maps.h"
 #include "../core/npc_data.h"
 #define RSW_NPC_SERA_ID NPC_SERA
@@ -536,6 +537,77 @@ void render_sw_blit_4bpp_clip(
     }
 }
 
+#ifndef RELIC_RSW_STANDALONE
+static void rsw_blit_4bpp_scaled_alpha_clip(
+    uint16_t *fb,
+    const ViewportRect *rect,
+    int32_t dst_x,
+    int32_t dst_y,
+    const uint8_t *src_4bpp,
+    uint16_t src_w,
+    uint16_t src_h,
+    const uint16_t pal[16],
+    bool flip_x,
+    bool hit_flash,
+    uint8_t lum_scale,
+    uint8_t alpha,
+    int32_t scale
+) {
+    int32_t cx0, cy0, cx1, cy1;
+    int32_t dy, dx;
+    uint32_t stride;
+    if (fb == NULL || src_4bpp == NULL || pal == NULL ||
+        src_w == 0U || src_h == 0U || scale < 1 || alpha == 0U) {
+        return;
+    }
+    if (scale == 1 && alpha == 255U) {
+        render_sw_blit_4bpp_clip(fb, rect, dst_x, dst_y, src_4bpp, src_w, src_h,
+                                 pal, flip_x, hit_flash, lum_scale);
+        return;
+    }
+    if (!rsw_clamp_rect(rect, &cx0, &cy0, &cx1, &cy1)) {
+        return;
+    }
+    stride = (uint32_t)((src_w + 1U) >> 1);
+    for (dy = 0; dy < (int32_t)src_h; dy++) {
+        const uint8_t *srow = src_4bpp + (size_t)dy * stride;
+        int32_t py0 = dst_y + dy * scale;
+        int32_t py1 = py0 + scale;
+        if (py1 <= cy0 || py0 >= cy1) {
+            continue;
+        }
+        if (py0 < cy0) { py0 = cy0; }
+        if (py1 > cy1) { py1 = cy1; }
+        for (dx = 0; dx < (int32_t)src_w; dx++) {
+            uint16_t sx = flip_x ? (uint16_t)(src_w - 1U - (uint16_t)dx) : (uint16_t)dx;
+            uint8_t idx = rsw_read_4bpp(srow, sx);
+            uint16_t col;
+            int32_t px0, px1, py, px;
+            if (idx == 0U) {
+                continue;
+            }
+            px0 = dst_x + dx * scale;
+            px1 = px0 + scale;
+            if (px1 <= cx0 || px0 >= cx1) {
+                continue;
+            }
+            if (px0 < cx0) { px0 = cx0; }
+            if (px1 > cx1) { px1 = cx1; }
+            col = hit_flash ? RSW_COL_WHITE : pal[idx];
+            if (lum_scale < 255U && !hit_flash) {
+                col = render_sw_scale_565(col, lum_scale);
+            }
+            for (py = py0; py < py1; py++) {
+                uint16_t *drow = &fb[(size_t)py * RENDER_SW_WIDTH];
+                for (px = px0; px < px1; px++) {
+                    drow[px] = (alpha == 255U) ? col : render_sw_blend_565(drow[px], col, alpha);
+                }
+            }
+        }
+    }
+}
+#endif
+
 void render_sw_draw_text_5x7_scaled(
     uint16_t *fb,
     const ViewportRect *rect,
@@ -659,6 +731,106 @@ static void rsw_build_custom_palette(
     out_pal[15] = RSW_COL_WHITE;
     (void)hair;
 }
+
+#ifndef RELIC_RSW_STANDALONE
+static void rsw_tint_palette_16(
+    const uint16_t src_pal[16],
+    uint16_t dst_pal[16],
+    uint16_t tint_565,
+    uint8_t tint_str,
+    uint8_t lum
+) {
+    uint8_t i;
+    dst_pal[0] = 0x0000U;
+    for (i = 1U; i < 16U; i++) {
+        dst_pal[i] = rsw_tint_pixel(src_pal[i], tint_565, tint_str, lum);
+    }
+}
+
+static void rsw_build_custom_palette_assets(
+    const AssetManager *assets,
+    const PlayerCustomization *c,
+    uint16_t out_pal[16]
+) {
+    uint8_t skin  = (uint8_t)(c->skin_tone % 6U);
+    uint8_t tunic = (uint8_t)(c->tunic_palette % 16U);
+    uint8_t boots = (uint8_t)(c->boots_accent % 8U);
+    uint8_t rlen = 0U;
+    const uint16_t *hero_base = assets_get_palette_rgb565(assets, (uint8_t)PAL_HERO_DEFAULT);
+    const uint16_t *skin_r  = assets_get_custom_ramp_rgb565(assets, ASSET_RAMP_SKIN,  skin,  &rlen);
+    const uint16_t *tunic_r = assets_get_custom_ramp_rgb565(assets, ASSET_RAMP_TUNIC, tunic, &rlen);
+    const uint16_t *boots_r = assets_get_custom_ramp_rgb565(assets, ASSET_RAMP_BOOTS, boots, &rlen);
+    uint8_t i;
+
+    if (hero_base != NULL) {
+        for (i = 0U; i < 16U; i++) {
+            out_pal[i] = hero_base[i];
+        }
+    } else {
+        rsw_build_custom_palette(c, out_pal);
+    }
+
+    out_pal[0] = 0x0000U;
+    if (out_pal[1] == 0U) {
+        out_pal[1] = RSW_COL_OUTLINE_IND;
+    }
+
+    if (skin_r != NULL) {
+        out_pal[2] = skin_r[0];
+        out_pal[3] = skin_r[1];
+        out_pal[4] = skin_r[2];
+    } else {
+        out_pal[2] = k_skin_ramps[skin][0];
+        out_pal[3] = k_skin_ramps[skin][1];
+        out_pal[4] = k_skin_ramps[skin][2];
+    }
+
+    if (tunic_r != NULL) {
+        out_pal[5] = tunic_r[0];
+        out_pal[6] = tunic_r[1];
+        out_pal[7] = tunic_r[2];
+        out_pal[8] = tunic_r[3];
+    } else {
+        out_pal[5] = k_tunic_ramps[tunic][0];
+        out_pal[6] = k_tunic_ramps[tunic][1];
+        out_pal[7] = k_tunic_ramps[tunic][2];
+        out_pal[8] = k_tunic_ramps[tunic][3];
+    }
+
+    if (boots_r != NULL) {
+        out_pal[9]  = boots_r[0];
+        out_pal[10] = boots_r[1];
+        out_pal[11] = boots_r[2];
+    } else {
+        out_pal[9]  = k_boots_ramps[boots][0];
+        out_pal[10] = k_boots_ramps[boots][1];
+        out_pal[11] = k_boots_ramps[boots][2];
+    }
+}
+
+static void rsw_build_hair_palette_assets(
+    const AssetManager *assets,
+    const PlayerCustomization *c,
+    uint16_t out_pal[16]
+) {
+    uint8_t hair = (uint8_t)(c->hair_color % 8U);
+    uint8_t rlen = 0U;
+    const uint16_t *hair_r = assets_get_custom_ramp_rgb565(assets, ASSET_RAMP_HAIR, hair, &rlen);
+
+    rsw_build_custom_palette_assets(assets, c, out_pal);
+    if (hair_r != NULL) {
+        out_pal[5] = hair_r[0];
+        out_pal[6] = hair_r[1];
+        out_pal[7] = hair_r[2];
+        out_pal[8] = hair_r[2];
+    } else {
+        out_pal[5] = k_hair_ramps[hair][0];
+        out_pal[6] = k_hair_ramps[hair][1];
+        out_pal[7] = k_hair_ramps[hair][2];
+        out_pal[8] = k_hair_ramps[hair][2];
+    }
+}
+#endif
 
 static void rsw_actor_world_pos(const Actor *a, int32_t *out_wx, int32_t *out_wy) {
     int32_t cur_wx  = (int32_t)a->tile_x * TILE_UNITS;
@@ -818,6 +990,566 @@ static void rsw_draw_cracks(
         render_sw_pixel_clip(fb, rect, sx + 9, sy + 12, crack_col);
     }
 }
+
+#ifndef RELIC_RSW_STANDALONE
+static bool rsw_draw_tile_16x16_rpak(
+    RendererSwState *st,
+    AssetManager *assets,
+    const ViewportRect *rect,
+    int32_t sx,
+    int32_t sy,
+    uint16_t tid,
+    int32_t tx,
+    int32_t ty,
+    uint8_t dmg,
+    const AudioVisSync *av,
+    uint16_t tint_565,
+    uint8_t tint_str,
+    uint8_t lum,
+    bool is_dimmed_fog
+) {
+    uint16_t asset_id = tid;
+    uint8_t frame_idx = 0U;
+    uint16_t fw = 0U, fh = 0U, fflags = 0U;
+    uint8_t fax = 0U, fay = 0U, fpal = 0U;
+    const uint8_t *frame;
+    const uint16_t *base_pal;
+    uint16_t pal[16];
+    uint8_t bass = (av != NULL) ? av->bass_energy : 0U;
+    uint8_t swell = (av != NULL) ? av->water_swell : 0U;
+
+    if (assets == NULL || assets->rpak_data == NULL || tid > (uint16_t)ASSET_TILE_FLOWER) {
+        return false;
+    }
+
+    if (tid == TILE_VOID) {
+        render_sw_rect_fill_clip(st->fb, rect, sx, sy, 16, 16, RSW_COL_VOID);
+        return true;
+    }
+
+    /* Overlay/prop tiles sit cleanly on base terrain */
+    if (tid == TILE_PILLAR) {
+        (void)rsw_draw_tile_16x16_rpak(st, assets, rect, sx, sy, TILE_COBBLESTONE,
+                                       tx, ty, 0U, av, tint_565, tint_str, lum, is_dimmed_fog);
+        return true;
+    }
+    if (tid == TILE_TREE || tid == TILE_SIGNPOST) {
+        (void)rsw_draw_tile_16x16_rpak(st, assets, rect, sx, sy, TILE_GRASS,
+                                       tx, ty, 0U, av, tint_565, tint_str, lum, is_dimmed_fog);
+        return true;
+    }
+    if (tid == TILE_TORCH || tid == TILE_CHEST_CLOSED || tid == TILE_CHEST_OPEN) {
+        (void)rsw_draw_tile_16x16_rpak(st, assets, rect, sx, sy, TILE_DUNG_FLOOR,
+                                       tx, ty, 0U, av, tint_565, tint_str, lum, is_dimmed_fog);
+    } else if (tid == TILE_SOUP_POT) {
+        (void)rsw_draw_tile_16x16_rpak(st, assets, rect, sx, sy, TILE_COBBLESTONE,
+                                       tx, ty, 0U, av, tint_565, tint_str, lum, is_dimmed_fog);
+    } else if (tid == TILE_MIRROR) {
+        (void)rsw_draw_tile_16x16_rpak(st, assets, rect, sx, sy, TILE_HOUSE_WALL,
+                                       tx, ty, 0U, av, tint_565, tint_str, lum, is_dimmed_fog);
+    }
+
+    switch (tid) {
+    case TILE_GRASS_TALL:
+        frame_idx = is_dimmed_fog ? 0U : (uint8_t)(((st->frame_count >> 4) + (uint32_t)(tx & 3)) & 3U);
+        break;
+    case TILE_FLOWER:
+        frame_idx = is_dimmed_fog ? 0U : (uint8_t)(((st->frame_count >> 5) + (uint32_t)((tx + ty) & 1)) & 1U);
+        break;
+    case TILE_WATER:
+        frame_idx = is_dimmed_fog ? 0U : (uint8_t)((st->water_step + (uint8_t)(swell >> 6)) & 3U);
+        break;
+    case TILE_TORCH:
+    case TILE_FORGE:
+        frame_idx = is_dimmed_fog ? 0U : (uint8_t)(((st->torch_phase >> 2) + (uint32_t)tx + (uint32_t)(bass >> 6)) & 3U);
+        break;
+    case TILE_SOUP_POT:
+        frame_idx = is_dimmed_fog ? 0U : (uint8_t)((st->frame_count >> 4) & 3U);
+        break;
+    case TILE_MIRROR:
+        frame_idx = is_dimmed_fog ? 0U : (uint8_t)((st->glint_phase >> 5) & 1U);
+        break;
+    case TILE_DUNG_SANDSTONE:
+    case TILE_DUNG_BASALT:
+        frame_idx = (dmg >= 2U) ? 2U : dmg;
+        break;
+    case TILE_DUNG_OBSIDIAN:
+        if (dmg > 0U) {
+            frame_idx = (dmg >= 2U) ? 2U : dmg;
+        } else if (!is_dimmed_fog) {
+            frame_idx = (uint8_t)(((st->glint_phase + (uint32_t)(tx * 3 + ty * 5)) >> 5) % 3U);
+        }
+        break;
+    default:
+        frame_idx = 0U;
+        break;
+    }
+
+    frame = assets_get_frame_by_index_4bpp(
+        assets, asset_id, frame_idx,
+        &fw, &fh, &fax, &fay, &fpal, &fflags
+    );
+    if (frame == NULL || fw == 0U || fh == 0U) {
+        return false;
+    }
+
+    base_pal = assets_get_palette_rgb565(assets, fpal);
+    if (base_pal == NULL) {
+        return false;
+    }
+
+    /* Warm emissive tiles keep flames vivid even during night/dimmed light */
+    if (!is_dimmed_fog && (tid == TILE_TORCH || tid == TILE_FORGE)) {
+        rsw_tint_palette_16(base_pal, pal, RSW_COL_VOID, 0U, (lum < 220U) ? 220U : lum);
+    } else {
+        rsw_tint_palette_16(base_pal, pal, tint_565, tint_str, lum);
+    }
+
+    render_sw_blit_4bpp_clip(
+        st->fb, rect, sx - (int32_t)fax, sy - (int32_t)fay,
+        frame, fw, fh, pal, false, false, 255U
+    );
+
+    /* Overlay cracks on earth (single-frame rock) or heavy damage */
+    if (dmg > 0U && tid == TILE_DUNG_EARTH) {
+        rsw_draw_cracks(st->fb, rect, sx, sy, dmg, RSW_COL_OUTLINE_UMB);
+    } else if (dmg >= 3U && (tid == TILE_DUNG_SANDSTONE || tid == TILE_DUNG_BASALT)) {
+        rsw_draw_cracks(st->fb, rect, sx, sy, dmg, RSW_COL_OUTLINE_IND);
+    } else if (dmg >= 3U && tid == TILE_DUNG_OBSIDIAN) {
+        rsw_draw_cracks(st->fb, rect, sx, sy, dmg, RSW_COL_GOLD_HI);
+    }
+    (void)fflags;
+    return true;
+}
+
+static bool rsw_draw_tall_prop_rpak(
+    AssetManager *assets,
+    uint16_t *fb,
+    const ViewportRect *rect,
+    int32_t foot_sx,
+    int32_t foot_sy,
+    uint16_t tid,
+    uint16_t tint_565,
+    uint8_t tint_str,
+    uint8_t lum
+) {
+    uint16_t fw = 0U, fh = 0U, fflags = 0U;
+    uint8_t fax = 0U, fay = 0U, fpal = 0U;
+    const uint8_t *frame;
+    const uint16_t *base_pal;
+    uint16_t pal[16];
+    int32_t dst_x, dst_y;
+
+    if (assets == NULL || assets->rpak_data == NULL ||
+        (tid != TILE_PILLAR && tid != TILE_TREE && tid != TILE_SIGNPOST)) {
+        return false;
+    }
+
+    frame = assets_get_frame_by_index_4bpp(
+        assets, tid, 0U,
+        &fw, &fh, &fax, &fay, &fpal, &fflags
+    );
+    if (frame == NULL || fw == 0U || fh == 0U) {
+        return false;
+    }
+    base_pal = assets_get_palette_rgb565(assets, fpal);
+    if (base_pal == NULL) {
+        return false;
+    }
+
+    rsw_tint_palette_16(base_pal, pal, tint_565, tint_str, lum);
+    rsw_rect_blend_clip(fb, rect, foot_sx - 6, foot_sy - 2, 12, 4, RSW_COL_OUTLINE_IND, 100U);
+    dst_x = foot_sx - (int32_t)(fw >> 1);
+    dst_y = foot_sy - (int32_t)fh;
+    render_sw_blit_4bpp_clip(fb, rect, dst_x, dst_y, frame, fw, fh, pal, false, false, 255U);
+    (void)fax;
+    (void)fay;
+    (void)fflags;
+    return true;
+}
+
+static bool rsw_draw_actor_rpak_scaled(
+    AssetManager *assets,
+    uint16_t *fb,
+    const ViewportRect *rect,
+    int32_t foot_sx,
+    int32_t foot_sy,
+    const PlayerCustomization *look,
+    uint8_t facing_dir,
+    uint8_t state,
+    uint8_t anim_phase,
+    uint8_t tool_tier,
+    bool hit_flash,
+    uint8_t lum_scale,
+    int32_t scale
+) {
+    uint16_t body_pal[16];
+    uint16_t hair_pal[16];
+    const uint16_t *wpn_pal;
+    uint8_t dir_base = 0U;
+    uint8_t tool_dir_base = 0U;
+    bool flip_x = false;
+    bool is_walking = (state == STATE_WALK || state == STATE_DASH);
+    bool has_tool = (state == STATE_COMBO_1 || state == STATE_COMBO_2 ||
+                     state == STATE_COMBO_3 || state == STATE_DIG);
+    uint8_t sub_f = (uint8_t)(((uint16_t)anim_phase >> 4) & 0x0FU);
+    uint8_t char_frame;
+    uint8_t tool_frame;
+    uint16_t body_id = (look->body_archetype != 0U) ? (uint16_t)ASSET_BODY_TALL : (uint16_t)ASSET_BODY_STD;
+    uint16_t hair_id = (uint16_t)(ASSET_HAIR_0 + (uint16_t)(look->hair_style % 12U));
+    uint8_t cloak_idx = (uint8_t)(look->cloak_style % 6U);
+    uint16_t tool_id = 0U;
+
+    uint16_t fw = 0U, fh = 0U, fflags = 0U;
+    uint8_t fax = 0U, fay = 0U, fpal = 0U;
+    const uint8_t *body_px;
+    const uint8_t *shadow_px;
+    const uint8_t *hair_px;
+    const uint8_t *cloak_px;
+    const uint8_t *tool_px = NULL;
+    uint16_t tw = 0U, th = 0U, tflags = 0U;
+    uint8_t tax = 0U, tay = 0U, tpal = 0U;
+
+    if (assets == NULL || assets->rpak_data == NULL || scale < 1) {
+        return false;
+    }
+
+    if (facing_dir == DIR_NORTH) {
+        dir_base = 32U;
+        tool_dir_base = 16U;
+    } else if (facing_dir == DIR_EAST) {
+        dir_base = 64U;
+        tool_dir_base = 32U;
+    } else if (facing_dir == DIR_WEST) {
+        dir_base = 64U;
+        tool_dir_base = 32U;
+        flip_x = true;
+    }
+
+    char_frame = (uint8_t)(dir_base + (is_walking ? 16U : 0U) + sub_f);
+    tool_frame = (uint8_t)(tool_dir_base + sub_f);
+
+    body_px = assets_get_frame_by_index_4bpp(
+        assets, body_id, char_frame,
+        &fw, &fh, &fax, &fay, &fpal, &fflags
+    );
+    if (body_px == NULL || fw == 0U || fh == 0U) {
+        return false;
+    }
+
+    rsw_build_custom_palette_assets(assets, look, body_pal);
+    rsw_build_hair_palette_assets(assets, look, hair_pal);
+    wpn_pal = assets_get_palette_rgb565(assets, (uint8_t)PAL_UI_AND_WEAPONS);
+    if (wpn_pal == NULL) {
+        wpn_pal = body_pal;
+    }
+
+    if (has_tool) {
+        uint8_t tier_idx = (tool_tier == 0U) ? 0U :
+                           (tool_tier > 4U) ? 3U : (uint8_t)(tool_tier - 1U);
+        if (state == STATE_COMBO_1) {
+            tool_id = (uint16_t)(ASSET_SWORD_T1 + (uint16_t)(tier_idx * 3U));
+        } else if (state == STATE_COMBO_2) {
+            tool_id = (uint16_t)(ASSET_SWORD_T1_C2 + (uint16_t)(tier_idx * 3U));
+        } else if (state == STATE_COMBO_3) {
+            tool_id = (uint16_t)(ASSET_SWORD_T1_C3 + (uint16_t)(tier_idx * 3U));
+        } else {
+            tool_id = (uint16_t)(ASSET_PICK_T1 + (uint16_t)tier_idx);
+        }
+        tool_px = assets_get_frame_by_index_4bpp(
+            assets, tool_id, tool_frame,
+            &tw, &th, &tax, &tay, &tpal, &tflags
+        );
+    }
+
+    /* 1. Grounding oval drop shadow */
+    {
+        uint16_t sw = 0U, sh = 0U, sflags = 0U;
+        uint8_t sax = 0U, say = 0U, spal = 0U;
+        shadow_px = assets_get_frame_by_index_4bpp(
+            assets, (uint16_t)ASSET_SHADOW_OVAL, 0U,
+            &sw, &sh, &sax, &say, &spal, &sflags
+        );
+        if (shadow_px != NULL && sw > 0U && sh > 0U) {
+            uint16_t sh_pal[16];
+            uint8_t k;
+            sh_pal[0] = 0x0000U;
+            for (k = 1U; k < 16U; k++) {
+                sh_pal[k] = RSW_COL_OUTLINE_IND;
+            }
+            rsw_blit_4bpp_scaled_alpha_clip(
+                fb, rect,
+                foot_sx - (int32_t)sax * scale,
+                foot_sy - (int32_t)say * scale,
+                shadow_px, sw, sh, sh_pal, false, false, 255U, 110U, scale
+            );
+        }
+    }
+
+    /* Tool behind body when facing North */
+    if (has_tool && facing_dir == DIR_NORTH && tool_px != NULL && tw > 0U && th > 0U) {
+        rsw_blit_4bpp_scaled_alpha_clip(
+            fb, rect,
+            foot_sx - (int32_t)tax * scale,
+            foot_sy - 10 * scale - (int32_t)tay * scale,
+            tool_px, tw, th, wpn_pal, flip_x, hit_flash, lum_scale, 255U, scale
+        );
+    }
+
+    /* 2. Optional Cloak layer tinted with tunic palette */
+    if (cloak_idx > 0U) {
+        uint16_t cw = 0U, ch = 0U, cflags = 0U;
+        uint8_t cax = 0U, cay = 0U, cpal = 0U;
+        cloak_px = assets_get_frame_by_index_4bpp(
+            assets, (uint16_t)(ASSET_CLOAK_0 + cloak_idx), char_frame,
+            &cw, &ch, &cax, &cay, &cpal, &cflags
+        );
+        if (cloak_px != NULL && cw > 0U && ch > 0U) {
+            rsw_blit_4bpp_scaled_alpha_clip(
+                fb, rect,
+                foot_sx - (int32_t)cax * scale,
+                foot_sy - (int32_t)cay * scale,
+                cloak_px, cw, ch, body_pal, flip_x, hit_flash, lum_scale, 255U, scale
+            );
+        }
+    }
+
+    /* 3. Body layer (skin, tunic, boots ramps) */
+    rsw_blit_4bpp_scaled_alpha_clip(
+        fb, rect,
+        foot_sx - (int32_t)fax * scale,
+        foot_sy - (int32_t)fay * scale,
+        body_px, fw, fh, body_pal, flip_x, hit_flash, lum_scale, 255U, scale
+    );
+
+    /* 4. Hair / Hat overlay using ASSET_RAMP_HAIR on indices 5..7 */
+    {
+        uint16_t hw = 0U, hh = 0U, hflags = 0U;
+        uint8_t hax = 0U, hay = 0U, hpal = 0U;
+        hair_px = assets_get_frame_by_index_4bpp(
+            assets, hair_id, char_frame,
+            &hw, &hh, &hax, &hay, &hpal, &hflags
+        );
+        if (hair_px != NULL && hw > 0U && hh > 0U) {
+            rsw_blit_4bpp_scaled_alpha_clip(
+                fb, rect,
+                foot_sx - (int32_t)hax * scale,
+                foot_sy - (int32_t)hay * scale,
+                hair_px, hw, hh, hair_pal, flip_x, hit_flash, lum_scale, 255U, scale
+            );
+        }
+    }
+
+    /* 5. Tool / Weapon / Smear Overlay in front when NOT facing North */
+    if (has_tool && facing_dir != DIR_NORTH && tool_px != NULL && tw > 0U && th > 0U) {
+        rsw_blit_4bpp_scaled_alpha_clip(
+            fb, rect,
+            foot_sx - (int32_t)tax * scale,
+            foot_sy - 10 * scale - (int32_t)tay * scale,
+            tool_px, tw, th, wpn_pal, flip_x, hit_flash, lum_scale, 255U, scale
+        );
+    }
+
+    (void)fpal;
+    (void)fflags;
+    (void)tpal;
+    (void)tflags;
+    return true;
+}
+
+static bool rsw_draw_enemy_rpak(
+    AssetManager *assets,
+    uint16_t *fb,
+    const ViewportRect *rect,
+    int32_t foot_sx,
+    int32_t foot_sy,
+    const Actor *a
+) {
+    uint8_t subtype = (uint8_t)((a->ai_state_and_kind >> 3) & 0x1FU);
+    uint16_t asset_id;
+    uint8_t pal_id;
+    uint16_t fw = 0U, fh = 0U, fflags = 0U;
+    uint8_t fax = 0U, fay = 0U, fpal = 0U;
+    const uint8_t *frame;
+    const uint16_t *pal;
+    bool flash = (a->hit_flash_ticks > 0U);
+    bool flip_x = (a->facing_dir == DIR_WEST);
+
+    if (assets == NULL || assets->rpak_data == NULL || a->kind == ACTOR_BOSS) {
+        return false;
+    }
+
+    if (a->kind == ACTOR_STALKER) {
+        if (subtype == STALKER_HUNTER) {
+            asset_id = (uint16_t)ASSET_STALKER_HUNTER;
+            pal_id = (uint8_t)PAL_STALKER_HUNTER;
+        } else if (subtype == STALKER_TRAPPER) {
+            asset_id = (uint16_t)ASSET_STALKER_TRAPPER;
+            pal_id = (uint8_t)PAL_STALKER_TRAPPER;
+        } else {
+            asset_id = (uint16_t)ASSET_STALKER_LURKER;
+            pal_id = (uint8_t)PAL_STALKER_LURKER;
+        }
+    } else {
+        if (subtype == MOB_SLIME) {
+            asset_id = (uint16_t)ASSET_MOB_SLIME;
+            pal_id = (uint8_t)PAL_MOB_SLIME;
+        } else if (subtype == MOB_SCARAB) {
+            asset_id = (uint16_t)ASSET_MOB_SCARAB;
+            pal_id = (uint8_t)PAL_MOB_SCARAB;
+        } else if (subtype == MOB_BAT) {
+            asset_id = (uint16_t)ASSET_MOB_BAT;
+            pal_id = (uint8_t)PAL_MOB_BAT;
+        } else {
+            asset_id = (uint16_t)ASSET_MOB_BONE_GUARD;
+            pal_id = (uint8_t)PAL_MOB_BONE;
+        }
+    }
+
+    frame = assets_get_frame_4bpp(
+        assets, asset_id, a->anim_phase,
+        &fw, &fh, &fax, &fay, &fpal, &fflags
+    );
+    if (frame == NULL || fw == 0U || fh == 0U) {
+        return false;
+    }
+    pal = assets_get_palette_rgb565(assets, pal_id);
+    if (pal == NULL) {
+        pal = assets_get_palette_rgb565(assets, fpal);
+    }
+    if (pal == NULL) {
+        return false;
+    }
+
+    /* Soft oval shadow underneath */
+    {
+        uint16_t sw = 0U, sh = 0U, sflags = 0U;
+        uint8_t sax = 0U, say = 0U, spal = 0U;
+        const uint8_t *sh_px = assets_get_frame_by_index_4bpp(
+            assets, (uint16_t)ASSET_SHADOW_OVAL, 0U,
+            &sw, &sh, &sax, &say, &spal, &sflags
+        );
+        if (sh_px != NULL && sw > 0U && sh > 0U) {
+            uint16_t sh_pal[16];
+            uint8_t k;
+            sh_pal[0] = 0x0000U;
+            for (k = 1U; k < 16U; k++) {
+                sh_pal[k] = RSW_COL_OUTLINE_IND;
+            }
+            rsw_blit_4bpp_scaled_alpha_clip(
+                fb, rect, foot_sx - (int32_t)sax, foot_sy - (int32_t)say,
+                sh_px, sw, sh, sh_pal, false, false, 255U, 125U, 1
+            );
+        }
+    }
+
+    render_sw_blit_4bpp_clip(
+        fb, rect, foot_sx - (int32_t)fax, foot_sy - (int32_t)fay,
+        frame, fw, fh, pal, flip_x, flash, 255U
+    );
+    (void)fflags;
+    return true;
+}
+
+static bool rsw_draw_loot_rpak(
+    AssetManager *assets,
+    uint16_t *fb,
+    const ViewportRect *rect,
+    int32_t sx,
+    int32_t sy,
+    const LootPile *lp,
+    uint32_t frame_count
+) {
+    uint16_t asset_id;
+    uint8_t frame_idx;
+    uint16_t fw = 0U, fh = 0U, fflags = 0U;
+    uint8_t fax = 0U, fay = 0U, fpal = 0U;
+    const uint8_t *frame;
+    const uint16_t *pal;
+
+    if (assets == NULL || assets->rpak_data == NULL) {
+        return false;
+    }
+
+    if (lp->kind == 1U) {
+        asset_id = (uint16_t)ASSET_LOOT_RELIC;
+    } else if (lp->kind == 2U) {
+        asset_id = (uint16_t)ASSET_ICON_HEART_FULL;
+    } else if (lp->kind == 3U) {
+        asset_id = (uint16_t)ASSET_LOOT_SHARD;
+    } else {
+        asset_id = (uint16_t)ASSET_LOOT_GEM;
+    }
+    frame_idx = (uint8_t)((frame_count >> 3) + (uint32_t)((int32_t)lp->tile_x & 7));
+
+    frame = assets_get_frame_by_index_4bpp(
+        assets, asset_id, frame_idx,
+        &fw, &fh, &fax, &fay, &fpal, &fflags
+    );
+    if (frame == NULL || fw == 0U || fh == 0U) {
+        return false;
+    }
+    pal = assets_get_palette_rgb565(assets, (uint8_t)PAL_UI_AND_WEAPONS);
+    if (pal == NULL) {
+        pal = assets_get_palette_rgb565(assets, fpal);
+    }
+    if (pal == NULL) {
+        return false;
+    }
+
+    rsw_rect_blend_clip(fb, rect, sx - 3, sy - 1, 6, 2, RSW_COL_OUTLINE_IND, 100U);
+    render_sw_blit_4bpp_clip(
+        fb, rect,
+        sx - (int32_t)(fw >> 1),
+        sy - (int32_t)fh,
+        frame, fw, fh, pal, false, false, 255U
+    );
+    (void)fax;
+    (void)fay;
+    (void)fflags;
+    return true;
+}
+
+static bool rsw_draw_heart_icon_rpak(
+    AssetManager *assets,
+    uint16_t *fb,
+    const ViewportRect *rect,
+    int32_t x,
+    int32_t y,
+    uint8_t state
+) {
+    uint16_t asset_id = (state >= 2U) ? (uint16_t)ASSET_ICON_HEART_FULL :
+                        (state == 1U) ? (uint16_t)ASSET_ICON_HEART_HALF :
+                        (uint16_t)ASSET_ICON_HEART_EMPTY;
+    uint16_t fw = 0U, fh = 0U, fflags = 0U;
+    uint8_t fax = 0U, fay = 0U, fpal = 0U;
+    const uint8_t *frame;
+    const uint16_t *pal;
+
+    if (assets == NULL || assets->rpak_data == NULL) {
+        return false;
+    }
+    frame = assets_get_frame_by_index_4bpp(
+        assets, asset_id, 0U,
+        &fw, &fh, &fax, &fay, &fpal, &fflags
+    );
+    if (frame == NULL || fw == 0U || fh == 0U) {
+        return false;
+    }
+    pal = assets_get_palette_rgb565(assets, (uint8_t)PAL_UI_AND_WEAPONS);
+    if (pal == NULL) {
+        pal = assets_get_palette_rgb565(assets, fpal);
+    }
+    if (pal == NULL) {
+        return false;
+    }
+    render_sw_blit_4bpp_clip(fb, rect, x, y, frame, fw, fh, pal, false, false, 255U);
+    (void)fax;
+    (void)fay;
+    (void)fflags;
+    return true;
+}
+#endif
 
 static void rsw_draw_tile_16x16(
     RendererSwState *st,
@@ -1777,7 +2509,13 @@ static void rsw_draw_viewport_hud(
             hp_for_slot = (pl->hp > (uint8_t)(i * 2U)) ? 1U : 0U;
             state = hp_for_slot;
         }
+#ifndef RELIC_RSW_STANDALONE
+        if (!rsw_draw_heart_icon_rpak(ctx->assets, fb, r, hx + col * 8, hy + row * 8, state)) {
+            rsw_draw_heart_icon(fb, r, hx + col * 8, hy + row * 8, state);
+        }
+#else
         rsw_draw_heart_icon(fb, r, hx + col * 8, hy + row * 8, state);
+#endif
     }
 
     if (viewport_count == 1U) {
@@ -1861,10 +2599,25 @@ static void rsw_render_title_screen(RendererSwState *st, const EngineContext *ct
     }
 
     /* Distant temple silhouette pillars & warm flickering torches */
+#ifndef RELIC_RSW_STANDALONE
+    if (!rsw_draw_tall_prop_rpak(ctx->assets, fb, &full, 44, 152, TILE_PILLAR, 0U, 0U, 150U)) {
+        rsw_draw_tall_prop(fb, &full, 44, 152, TILE_PILLAR, 0U, 0U, 150U);
+    }
+    if (!rsw_draw_tall_prop_rpak(ctx->assets, fb, &full, 276, 152, TILE_PILLAR, 0U, 0U, 150U)) {
+        rsw_draw_tall_prop(fb, &full, 276, 152, TILE_PILLAR, 0U, 0U, 150U);
+    }
+    if (!rsw_draw_tall_prop_rpak(ctx->assets, fb, &full, 22, 168, TILE_TREE, 0U, 0U, 140U)) {
+        rsw_draw_tall_prop(fb, &full, 22, 168, TILE_TREE, 0U, 0U, 140U);
+    }
+    if (!rsw_draw_tall_prop_rpak(ctx->assets, fb, &full, 298, 168, TILE_TREE, 0U, 0U, 140U)) {
+        rsw_draw_tall_prop(fb, &full, 298, 168, TILE_TREE, 0U, 0U, 140U);
+    }
+#else
     rsw_draw_tall_prop(fb, &full, 44, 152, TILE_PILLAR, 0U, 0U, 150U);
     rsw_draw_tall_prop(fb, &full, 276, 152, TILE_PILLAR, 0U, 0U, 150U);
     rsw_draw_tall_prop(fb, &full, 22, 168, TILE_TREE, 0U, 0U, 140U);
     rsw_draw_tall_prop(fb, &full, 298, 168, TILE_TREE, 0U, 0U, 140U);
+#endif
 
     glow_c = k_torch_ramp[((st->torch_phase >> 2) + ((av != NULL ? av->bass_energy : 0U) >> 6)) & 3U];
     render_sw_rect_fill_clip(fb, &full, 58, 134, 4, 8, RSW_RGB(92, 62, 42));
@@ -1874,7 +2627,13 @@ static void rsw_render_title_screen(RendererSwState *st, const EngineContext *ct
 
     /* Animated water horizon band */
     for (tx = 0; tx < RENDER_SW_WIDTH; tx += 16) {
+#ifndef RELIC_RSW_STANDALONE
+        if (!rsw_draw_tile_16x16_rpak(st, ctx->assets, &full, tx, 152, TILE_WATER, tx >> 4, 9, 0U, av, 0U, 0U, 180U, false)) {
+            rsw_draw_tile_16x16(st, &full, tx, 152, TILE_WATER, tx >> 4, 9, 0U, av, 0U, 0U, 180U, false);
+        }
+#else
         rsw_draw_tile_16x16(st, &full, tx, 152, TILE_WATER, tx >> 4, 9, 0U, av, 0U, 0U, 180U, false);
+#endif
     }
 
     /* Official Title ONLY: "Zaid Asim" — ZERO slogans, subtitles, or greetings! */
@@ -1931,7 +2690,13 @@ static void rsw_render_customize_screen(RendererSwState *st, const EngineContext
     render_sw_rect_fill_clip(fb, &full, 28, 42, 96, 132, RSW_RGB(48, 56, 72));
     render_sw_rect_border_clip(fb, &full, 28, 42, 96, 132, RSW_COL_GOLD_MID);
     render_sw_rect_border_clip(fb, &full, 31, 45, 90, 126, RSW_RGB(98, 124, 148));
-    rsw_draw_custom_actor_scaled(fb, &full, 76, 146, c, dir, STATE_WALK, phase, ctx->profiles[pid].sword_tier, false, 255U, 3);
+#ifndef RELIC_RSW_STANDALONE
+    if (!rsw_draw_actor_rpak_scaled(ctx->assets, fb, &full, 76, 146, c, dir, STATE_IDLE, phase, ctx->profiles[pid].sword_tier, false, 255U, 3)) {
+        rsw_draw_custom_actor_scaled(fb, &full, 76, 146, c, dir, STATE_IDLE, phase, ctx->profiles[pid].sword_tier, false, 255U, 3);
+    }
+#else
+    rsw_draw_custom_actor_scaled(fb, &full, 76, 146, c, dir, STATE_IDLE, phase, ctx->profiles[pid].sword_tier, false, 255U, 3);
+#endif
 
     /* Right Options List */
     for (i = 0U; i < 8U; i++) {
@@ -2156,7 +2921,13 @@ static void rsw_render_single_viewport(
                 }
             }
 
+#ifndef RELIC_RSW_STANDALONE
+            if (!rsw_draw_tile_16x16_rpak(st, ctx->assets, r, sx, sy, tid, tx, ty, dmg, av, tod_tint, tod_str, lum, dimmed_fog)) {
+                rsw_draw_tile_16x16(st, r, sx, sy, tid, tx, ty, dmg, av, tod_tint, tod_str, lum, dimmed_fog);
+            }
+#else
             rsw_draw_tile_16x16(st, r, sx, sy, tid, tx, ty, dmg, av, tod_tint, tod_str, lum, dimmed_fog);
+#endif
 
             /* Mandatory 06_VISUAL_CRAFTSMANSHIP §3.2 Cast Drop-Shadow Strips:
              * Walkable floor tiles south (4 px lip) and east (2 px edge) of any
@@ -2357,9 +3128,21 @@ static void rsw_render_single_viewport(
         int32_t fsy = vp_cy + ((it->world_y >> 4) - cam_px_y) - elev_off;
 
         if (it->kind == DRAW_ITEM_PROP) {
+#ifndef RELIC_RSW_STANDALONE
+            if (!rsw_draw_tall_prop_rpak(ctx->assets, st->fb, r, fsx, fsy, it->extra, tod_tint, tod_str, it->lum_scale)) {
+                rsw_draw_tall_prop(st->fb, r, fsx, fsy, it->extra, tod_tint, tod_str, it->lum_scale);
+            }
+#else
             rsw_draw_tall_prop(st->fb, r, fsx, fsy, it->extra, tod_tint, tod_str, it->lum_scale);
+#endif
         } else if (it->kind == DRAW_ITEM_LOOT) {
+#ifndef RELIC_RSW_STANDALONE
+            if (!rsw_draw_loot_rpak(ctx->assets, st->fb, r, fsx, fsy, &ctx->loot[it->index], st->frame_count)) {
+                rsw_draw_loot(st->fb, r, fsx, fsy, &ctx->loot[it->index], st->frame_count);
+            }
+#else
             rsw_draw_loot(st->fb, r, fsx, fsy, &ctx->loot[it->index], st->frame_count);
+#endif
         } else if (it->kind == DRAW_ITEM_TRAP) {
             render_sw_rect_fill_clip(st->fb, r, fsx - 4, fsy - 4, 8, 4, RSW_COL_OUTLINE_IND);
             render_sw_pixel_clip(st->fb, r, fsx - 3, fsy - 4, RSW_RGB(210, 224, 232));
@@ -2368,6 +3151,7 @@ static void rsw_render_single_viewport(
         } else if (it->kind == DRAW_ITEM_PLAYER) {
             const Actor *pl = &ctx->players[it->index];
             const PlayerProfile *prof = &ctx->profiles[it->index];
+            uint8_t tool_tier = (pl->state == STATE_DIG) ? prof->pickaxe_tier : prof->sword_tier;
             if (pl->invuln_ticks > 0U && ((pl->invuln_ticks >> 2) & 1U) != 0U) {
                 continue; /* Crisp post-hit i-frame blink */
             }
@@ -2375,40 +3159,24 @@ static void rsw_render_single_viewport(
                 uint16_t pulse = (((st->frame_count >> 3) & 1U) != 0U) ? RSW_COL_HEART_HI : RSW_COL_HEART_FULL;
                 render_sw_rect_border_clip(st->fb, r, fsx - 9, fsy - 5, 18, 8, pulse);
             }
-            {
-                bool drew_rpak = false;
 #ifndef RELIC_RSW_STANDALONE
-                if (ctx->assets != NULL && pl->sprite_asset_id != 0U) {
-                    uint16_t fw = 0U, fh = 0U, fflags = 0U;
-                    uint8_t fax = 0U, fay = 0U, fpal = 0U;
-                    const uint8_t *frame = assets_get_frame_4bpp(
-                        ctx->assets, pl->sprite_asset_id, pl->anim_phase,
-                        &fw, &fh, &fax, &fay, &fpal, &fflags
-                    );
-                    if (frame != NULL && fw > 0U && fh > 0U) {
-                        uint16_t custom_pal[16];
-                        rsw_build_custom_palette(&prof->custom, custom_pal);
-                        render_sw_blit_4bpp_clip(
-                            st->fb, r, fsx - (int32_t)fax, fsy - (int32_t)fay,
-                            frame, fw, fh, custom_pal,
-                            (pl->facing_dir == DIR_WEST),
-                            (pl->hit_flash_ticks > 0U),
-                            it->lum_scale
-                        );
-                        drew_rpak = true;
-                    }
-                }
-#endif
-                if (!drew_rpak) {
-                    rsw_draw_custom_actor_scaled(
-                        st->fb, r, fsx, fsy, &prof->custom,
-                        pl->facing_dir, pl->state, pl->anim_phase,
-                        (pl->state == STATE_DIG) ? prof->pickaxe_tier : prof->sword_tier,
-                        (pl->hit_flash_ticks > 0U),
-                        it->lum_scale, 1
-                    );
-                }
+            if (!rsw_draw_actor_rpak_scaled(
+                    ctx->assets, st->fb, r, fsx, fsy, &prof->custom,
+                    pl->facing_dir, pl->state, pl->anim_phase, tool_tier,
+                    (pl->hit_flash_ticks > 0U), it->lum_scale, 1)) {
+                rsw_draw_custom_actor_scaled(
+                    st->fb, r, fsx, fsy, &prof->custom,
+                    pl->facing_dir, pl->state, pl->anim_phase, tool_tier,
+                    (pl->hit_flash_ticks > 0U), it->lum_scale, 1
+                );
             }
+#else
+            rsw_draw_custom_actor_scaled(
+                st->fb, r, fsx, fsy, &prof->custom,
+                pl->facing_dir, pl->state, pl->anim_phase, tool_tier,
+                (pl->hit_flash_ticks > 0U), it->lum_scale, 1
+            );
+#endif
         } else if (it->kind == DRAW_ITEM_NPC) {
             const Actor *n = &ctx->npcs[it->index];
             PlayerCustomization nlook;
@@ -2428,14 +3196,33 @@ static void rsw_render_single_viewport(
                 nlook.cloak_style = (uint8_t)((it->index < 6U) ? ((it->index % 5U) + 1U) : 0U);
                 nlook.reserved_flags = 0U;
             }
+#ifndef RELIC_RSW_STANDALONE
+            if (!rsw_draw_actor_rpak_scaled(
+                    ctx->assets, st->fb, r, fsx, fsy, &nlook,
+                    n->facing_dir, n->state, n->anim_phase, 1U,
+                    (n->hit_flash_ticks > 0U), it->lum_scale, 1)) {
+                rsw_draw_custom_actor_scaled(
+                    st->fb, r, fsx, fsy, &nlook,
+                    n->facing_dir, n->state, n->anim_phase, 1U,
+                    (n->hit_flash_ticks > 0U), it->lum_scale, 1
+                );
+            }
+#else
             rsw_draw_custom_actor_scaled(
                 st->fb, r, fsx, fsy, &nlook,
                 n->facing_dir, n->state, n->anim_phase, 1U,
                 (n->hit_flash_ticks > 0U), it->lum_scale, 1
             );
+#endif
         } else if (it->kind == DRAW_ITEM_ENEMY) {
             const Actor *en = &ctx->enemies[it->index];
+#ifndef RELIC_RSW_STANDALONE
+            if (!rsw_draw_enemy_rpak(ctx->assets, st->fb, r, fsx, fsy, en)) {
+                rsw_draw_enemy(st->fb, r, fsx, fsy, en, st->frame_count);
+            }
+#else
             rsw_draw_enemy(st->fb, r, fsx, fsy, en, st->frame_count);
+#endif
         }
     }
 
@@ -2470,7 +3257,13 @@ static void rsw_render_single_viewport(
                 for (bx = (int32_t)b->x0; bx <= (int32_t)b->x1; bx++) {
                     int32_t sx = vp_cx + (bx * RENDER_SW_TILE_PX - cam_px_x);
                     int32_t sy = vp_cy + (by * RENDER_SW_TILE_PX - cam_px_y) - ((int32_t)b->upper_z * 6);
+#ifndef RELIC_RSW_STANDALONE
+                    if (!rsw_draw_tile_16x16_rpak(st, ctx->assets, r, sx, sy, b->deck_tile_id, bx, by, 0U, av, tod_tint, tod_str, 255U, false)) {
+                        rsw_draw_tile_16x16(st, r, sx, sy, b->deck_tile_id, bx, by, 0U, av, tod_tint, tod_str, 255U, false);
+                    }
+#else
                     rsw_draw_tile_16x16(st, r, sx, sy, b->deck_tile_id, bx, by, 0U, av, tod_tint, tod_str, 255U, false);
+#endif
                 }
             }
         }

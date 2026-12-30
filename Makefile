@@ -1,6 +1,8 @@
-CC      ?= gcc
-EMCC    ?= emcc
-PYTHON  ?= python3
+CC        ?= gcc
+EMCC      ?= emcc
+PYTHON    ?= python3
+BUILD_VER ?= v2
+WASM_DIR  := builds/$(BUILD_VER)
 
 C99_FLAGS := -std=c99 -Wall -Wextra -Werror -pedantic -Wconversion -Wshadow -O2
 INC_FLAGS := -Isrc -Isrc/core -Isrc/hal -Isrc/assets -Isrc/gfx -Isrc/audio -Isrc/persist -Isrc/input
@@ -25,10 +27,10 @@ maps:
 	$(PYTHON) tools/map_compiler.py
 
 assets:
-	mkdir -p build builds/v1
+	mkdir -p build $(WASM_DIR)
 	$(PYTHON) tools/gen_tier1_art.py
 	$(CC) $(C99_FLAGS) tools/rpak_packer.c -o build/rpak_packer
-	./build/rpak_packer assets_src/manifest.json builds/v1/assets_tier1.rpak src/assets/asset_ids.h
+	./build/rpak_packer assets_src/manifest.json $(WASM_DIR)/assets_tier1.rpak src/assets/asset_ids.h
 
 audit:
 	@echo "=== Forbidden-Symbol Audit (src/core/ src/audio/) ==="
@@ -49,7 +51,10 @@ san:
 	./build/test_runner_san
 
 wasm:
-	mkdir -p build/wasm builds/v1
+	mkdir -p build/wasm $(WASM_DIR)
+	@if [ ! -f "$(WASM_DIR)/assets_tier1.rpak" ] && [ -f "builds/v1/assets_tier1.rpak" ]; then \
+		cp builds/v1/assets_tier1.rpak $(WASM_DIR)/assets_tier1.rpak; \
+	fi
 	@for f in $(CORE_SRCS); do \
 		out=build/wasm/$$(basename $$f .c).o; \
 		$(EMCC) $(C99_FLAGS) $(INC_FLAGS) -c $$f -o $$out || exit 1; \
@@ -60,8 +65,8 @@ wasm:
 		-s EXPORTED_FUNCTIONS='["_main","_wasm_audio_pull","_wasm_set_players"]' \
 		-s ALLOW_MEMORY_GROWTH=0 \
 		-s INITIAL_MEMORY=16777216 \
-		--preload-file builds/v1/assets_tier1.rpak@assets_tier1.rpak \
-		-o builds/v1/zaid_asim.js
+		--preload-file $(WASM_DIR)/assets_tier1.rpak@assets_tier1.rpak \
+		-o $(WASM_DIR)/zaid_asim.js
 
 pc:
 	mkdir -p build

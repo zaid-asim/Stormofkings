@@ -204,3 +204,37 @@ All timestamps are UTC. Secrets, tokens, credentials, and raw private chain-of-t
 ### Visual Inspection Findings (Honest Audit!)
 - `audit_anim_strips_8x.png` & `audit_tileset_8x.png`: **PASS** — crisp hand-plotted 16×16 tiles, 16×24 hero walk cycles (S/N/E, locked anchor), white/gold crescent sword smear arcs, pickaxe swings, and all 3 unmistakable Stalkers (Hunter/Trapper/Lurker).
 - `preview_village.png`, `preview_split4.png`, `preview_customize.png`: Renderer currently fell back to built-in geometric character sprites/tiles (instead of drawing the loaded `.rpak` frames from `assets_tier1.rpak`). **Top Priority for `builds/v2/`:** Wire `render_sw_4bpp.c` directly to the real `.rpak` frames (`ASSET_BODY_STD`, `ASSET_HAIR_*`, `ASSET_CLOAK_*`, `ASSET_SWORD_*`, `ASSET_PICK_*`, `ASSET_STALKER_*`, `ASSET_TILE_*`) + check `rpak_data` loading, and remove fallback box characters once verified!
+
+---
+
+## Session 002 — 2026-12-30T05:24:31Z–05:29:45Z (`builds/v2/` Real `.rpak` Art + Mobile & Gamepad Controls)
+
+### High-Level Rationale
+- Kept full engineering/thinking quality with zero shortcuts, logging everything verbatim and pushing to `origin/main` so any future AI/session can resume seamlessly.
+- Wired `src/gfx/render_sw_4bpp.c` directly to `assets_tier1.rpak` (all tiles, tall props, modular character layers, Stalkers, mobs, loot, hearts, and 3× live Customize preview) while keeping standalone fallbacks intact.
+- Created `builds/v2/index.html` with full mobile touch controls (persistent `Touch: Auto/On/Off`, slide-to-steer `pointerId` D-Pad, dedicated `DASH` button triggering double-tap dash, multi-touch `A/B/START/SEL`, haptics, `100dvh` + notch safe-area insets, portrait/landscape, Fullscreen, loader overlay) + 4-player Web Gamepad API + P1–P4 keyboard aliases.
+- Updated root `index.html` (`v2` newest first, `v1` archived) and parameterized `Makefile` (`BUILD_VER ?= v2`).
+
+### Commands Executed
+1. `git status && git log -n 5 --oneline` — exit 0, clean at `5d5ca74`.
+2. Subagent B: inline JS `node --check` on `builds/v2/index.html` — exit 0.
+3. Subagent A: strict ISO C99 compile of `src/gfx/render_sw_4bpp.c` (both normal and `-DRELIC_RSW_STANDALONE`) — exit 0, 0 warnings.
+4. `make audit && make test && make san && make previews && make wasm && ls -lh builds/v2/` — exit 0:
+   - `PASS: zero forbidden symbols`
+   - `ALL UNIT TESTS PASSED` (both standard and ASan/UBSan)
+   - `builds/v2/`: `808 KB` total (`assets_tier1.rpak` 214 KB, `zaid_asim.data` 214 KB, `zaid_asim.js` 96 KB, `zaid_asim.wasm` 250 KB, `index.html` 27 KB).
+5. Converted `build/preview_*.ppm` to 3× PNGs and inspected all 4 with `view_file`.
+
+### Visual Audit Findings (`builds/v2/`)
+- **PASS:** Real `.rpak` art renders crisply everywhere — Customize 3× hero preview, Village Plaza villagers/pillars/torches/signpost/flowers/HUD, and 4-way split-screen (Village, Dungeon F1 w/ fog-of-war, Temple, Gym) with zero bleed and shared central clock.
+- **Polish Backlog for `builds/v3/`:**
+  1. Blend ground tile directly beneath Village Plaza torches & signposts with neighboring cobblestone instead of fallback dark/grass square.
+  2. Use `.rpak` torch sprite on the Title Screen background.
+  3. Slightly soften cobblestone grout contrast for even cleaner `160×120` 4-way split-screen readability on mobile.
+
+### Files Created / Modified
+- Modified `src/gfx/render_sw_4bpp.c`
+- Created `builds/v2/index.html`, `builds/v2/assets_tier1.rpak`, `builds/v2/zaid_asim.{js,wasm,data}`
+- Modified `index.html`, `Makefile`
+- Created `logs/sessions/session_002_v2_mobile_and_rpak.md`
+- Updated `logs/INDEX.md`, `logs/action_log.md`
