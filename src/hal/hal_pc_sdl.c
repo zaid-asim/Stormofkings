@@ -160,7 +160,10 @@ int main(void) {
     engine_init(ctx, block, ARENA_TOTAL_TIER1_BYTES, &g_render_sw_4bpp_vtable, render_mem, assets, audio_mem);
     audio_init(audio_mem, audio_state_size(), 22050U, 2U);
 
-    FILE *f = fopen("builds/v4/assets_tier1.rpak", "rb");
+#ifndef RPAK_DEFAULT_PATH
+#define RPAK_DEFAULT_PATH "builds/v5/assets_tier1.rpak"
+#endif
+    FILE *f = fopen(RPAK_DEFAULT_PATH, "rb");
     uint8_t *rpak = NULL;
     if (f != NULL) {
         fseek(f, 0, SEEK_END);

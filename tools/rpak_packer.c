@@ -22,7 +22,7 @@
 #define RPAK_ENTRY_BYTES   24U
 #define RPAK_LRU_SLOT_MAX  512U
 #define MAX_ASSETS         512U
-#define MAX_PALETTES       64U
+#define MAX_PALETTES       128U
 #define MAX_NAME_LEN       64U
 #define MAX_PATH_LEN       256U
 

@@ -20,7 +20,7 @@ static EngineContext *g_ctx = NULL;
 static uint8_t      *g_rpak_buf = NULL;
 static size_t        g_rpak_len = 0U;
 static uint8_t       g_rgba_fb[320U * 240U * 4U];
-static int16_t       g_audio_scratch[512U * 2U];
+static int16_t       g_audio_scratch[2048U * 2U];
 static uint32_t      g_last_time_us = 0U;
 
 uint32_t hal_time_us(void) {
@@ -142,9 +142,19 @@ static void rgb565_to_rgba(const uint16_t *src, uint8_t *dst, size_t count) {
 
 #ifdef __EMSCRIPTEN__
 EMSCRIPTEN_KEEPALIVE
+void wasm_audio_init(uint32_t sample_rate) {
+    if (sample_rate < 8000U || sample_rate > 96000U) {
+        sample_rate = 44100U;
+    }
+    if (g_ctx != NULL && g_ctx->audio_mem != NULL) {
+        audio_init(g_ctx->audio_mem, audio_state_size(), sample_rate, 2U);
+    }
+}
+
+EMSCRIPTEN_KEEPALIVE
 int16_t *wasm_audio_pull(uint32_t sample_frames) {
-    if (sample_frames > 512U) {
-        sample_frames = 512U;
+    if (sample_frames > 2048U) {
+        sample_frames = 2048U;
     }
     if (g_ctx != NULL && g_ctx->audio_mem != NULL) {
         audio_process_commands(g_ctx->audio_mem, g_ctx);
@@ -174,6 +184,11 @@ static void main_loop_tick(void) {
     uint32_t now = hal_time_us();
     uint32_t dt = now - g_last_time_us;
     g_last_time_us = now;
+
+    /* 60 Hz frame-pacing deadband prevents 0-tick/2-tick rAF micro-stutter */
+    if (dt >= 15000U && dt <= 18333U) {
+        dt = 16666U;
+    }
 
     uint16_t pads[4] = { 0U, 0U, 0U, 0U };
     uint8_t active = hal_poll_inputs(pads);

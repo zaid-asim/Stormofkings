@@ -1,11 +1,12 @@
 CC        ?= gcc
 EMCC      ?= emcc
 PYTHON    ?= python3
-BUILD_VER ?= v4
+BUILD_VER ?= v5
 WASM_DIR  := builds/$(BUILD_VER)
 
 C99_FLAGS := -std=c99 -Wall -Wextra -Werror -pedantic -Wconversion -Wshadow -O2
 INC_FLAGS := -Isrc -Isrc/core -Isrc/hal -Isrc/assets -Isrc/gfx -Isrc/audio -Isrc/persist -Isrc/input
+RPAK_DEF  := -DRPAK_DEFAULT_PATH="\"$(WASM_DIR)/assets_tier1.rpak\""
 
 CORE_SRCS := \
 	src/core/arena.c \
@@ -62,7 +63,7 @@ wasm:
 	$(EMCC) -std=gnu99 -Wall -Wextra -Werror -Wconversion -Wshadow -O2 $(INC_FLAGS) -c src/hal/hal_wasm.c -o build/wasm/hal_wasm.o
 	$(EMCC) -O2 build/wasm/*.o \
 		-s WASM=1 \
-		-s EXPORTED_FUNCTIONS='["_main","_wasm_audio_pull","_wasm_set_players"]' \
+		-s EXPORTED_FUNCTIONS='["_main","_wasm_audio_init","_wasm_audio_pull","_wasm_set_players"]' \
 		-s ALLOW_MEMORY_GROWTH=0 \
 		-s INITIAL_MEMORY=16777216 \
 		--preload-file $(WASM_DIR)/assets_tier1.rpak@assets_tier1.rpak \
@@ -70,11 +71,11 @@ wasm:
 
 pc:
 	mkdir -p build
-	$(CC) $(C99_FLAGS) $(INC_FLAGS) $(CORE_SRCS) src/hal/hal_pc_sdl.c $$(pkg-config --cflags --libs sdl2) -o build/zaid_asim
+	$(CC) $(C99_FLAGS) $(INC_FLAGS) $(RPAK_DEF) $(CORE_SRCS) src/hal/hal_pc_sdl.c $$(pkg-config --cflags --libs sdl2) -o build/zaid_asim
 
 previews:
 	mkdir -p build
-	$(CC) $(C99_FLAGS) $(INC_FLAGS) $(CORE_SRCS) tools/export_previews.c -o build/export_previews
+	$(CC) $(C99_FLAGS) $(INC_FLAGS) $(RPAK_DEF) $(CORE_SRCS) tools/export_previews.c -o build/export_previews
 	./build/export_previews
 
 clean:

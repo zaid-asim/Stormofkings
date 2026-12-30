@@ -341,33 +341,6 @@ static uint32_t rsw_hash_u32(uint32_t x) {
     return x;
 }
 
-#ifndef RELIC_RSW_STANDALONE
-static uint16_t rsw_boost_vivid_565(uint16_t c, uint8_t sat_gain, uint8_t lum_lift) {
-    int32_t r = (int32_t)((c >> 11) & 0x1FU);
-    int32_t g = (int32_t)((c >> 5) & 0x3FU);
-    int32_t b = (int32_t)(c & 0x1FU);
-    /* Expand to 0..255 integer scale */
-    int32_t r8 = (r << 3) | (r >> 2);
-    int32_t g8 = (g << 2) | (g >> 4);
-    int32_t b8 = (b << 3) | (b >> 2);
-    int32_t avg = (r8 + g8 + b8) / 3;
-    int32_t rr = avg + (((r8 - avg) * (256 + (int32_t)sat_gain)) >> 8);
-    int32_t gg = avg + (((g8 - avg) * (256 + (int32_t)sat_gain)) >> 8);
-    int32_t bb = avg + (((b8 - avg) * (256 + (int32_t)sat_gain)) >> 8);
-
-    rr = (rr * (256 + (int32_t)lum_lift)) >> 8;
-    gg = (gg * (256 + (int32_t)lum_lift)) >> 8;
-    bb = (bb * (256 + (int32_t)lum_lift)) >> 8;
-    if (rr < 0) { rr = 0; }
-    if (gg < 0) { gg = 0; }
-    if (bb < 0) { bb = 0; }
-    if (rr > 255) { rr = 255; }
-    if (gg > 255) { gg = 255; }
-    if (bb > 255) { bb = 255; }
-    return RSW_RGB((uint32_t)rr, (uint32_t)gg, (uint32_t)bb);
-}
-#endif
-
 static void rsw_compute_tod_tint(uint16_t world_minute, uint16_t *out_tint, uint8_t *out_strength) {
     /* 360..509 Dawn, 510..1079 Day, 1080..1319 Dusk, 1320..1439 Night */
     if (world_minute < 510U) {
@@ -774,8 +747,7 @@ static void rsw_tint_palette_16(
     dst_pal[0] = 0x0000U;
     dst_pal[1] = rsw_tint_pixel(src_pal[1], tint_565, tint_str, lum);
     for (i = 2U; i < 16U; i++) {
-        uint16_t vivid = rsw_boost_vivid_565(src_pal[i], 36U, 26U);
-        dst_pal[i] = rsw_tint_pixel(vivid, tint_565, tint_str, lum);
+        dst_pal[i] = rsw_tint_pixel(src_pal[i], tint_565, tint_str, lum);
     }
 }
 
@@ -1067,7 +1039,7 @@ static bool rsw_draw_tile_16x16_rpak(
                                        tx, ty, 0U, av, tint_565, tint_str, lum, is_dimmed_fog);
         return true;
     }
-    if (tid == TILE_TREE || tid == TILE_SIGNPOST) {
+    if (tid == TILE_TREE || tid == TILE_SIGNPOST || tid == TILE_FLOWER) {
         uint16_t bt = (base_tid != TILE_VOID) ? base_tid : (uint16_t)TILE_GRASS;
         (void)rsw_draw_tile_16x16_rpak(st, assets, rect, sx, sy, bt, TILE_VOID,
                                        tx, ty, 0U, av, tint_565, tint_str, lum, is_dimmed_fog);
@@ -1384,7 +1356,7 @@ static bool rsw_draw_actor_rpak_scaled(
             rsw_blit_4bpp_scaled_alpha_clip(
                 fb, rect,
                 foot_sx - (int32_t)hax * scale,
-                foot_sy - (int32_t)hay * scale,
+                foot_sy - ((int32_t)hay + 2) * scale,
                 hair_px, hw, hh, hair_pal, flip_x, hit_flash, lum_scale, 255U, scale
             );
         }
@@ -1463,9 +1435,9 @@ static bool rsw_draw_enemy_rpak(
     if (frame == NULL || fw == 0U || fh == 0U) {
         return false;
     }
-    pal = assets_get_palette_rgb565(assets, pal_id);
+    pal = assets_get_palette_rgb565(assets, fpal);
     if (pal == NULL) {
-        pal = assets_get_palette_rgb565(assets, fpal);
+        pal = assets_get_palette_rgb565(assets, pal_id);
     }
     if (pal == NULL) {
         return false;
@@ -1539,9 +1511,9 @@ static bool rsw_draw_loot_rpak(
     if (frame == NULL || fw == 0U || fh == 0U) {
         return false;
     }
-    pal = assets_get_palette_rgb565(assets, (uint8_t)PAL_UI_AND_WEAPONS);
+    pal = assets_get_palette_rgb565(assets, fpal);
     if (pal == NULL) {
-        pal = assets_get_palette_rgb565(assets, fpal);
+        pal = assets_get_palette_rgb565(assets, (uint8_t)PAL_UI_AND_WEAPONS);
     }
     if (pal == NULL) {
         return false;
@@ -1586,9 +1558,9 @@ static bool rsw_draw_heart_icon_rpak(
     if (frame == NULL || fw == 0U || fh == 0U) {
         return false;
     }
-    pal = assets_get_palette_rgb565(assets, (uint8_t)PAL_UI_AND_WEAPONS);
+    pal = assets_get_palette_rgb565(assets, fpal);
     if (pal == NULL) {
-        pal = assets_get_palette_rgb565(assets, fpal);
+        pal = assets_get_palette_rgb565(assets, (uint8_t)PAL_UI_AND_WEAPONS);
     }
     if (pal == NULL) {
         return false;
@@ -3009,7 +2981,8 @@ static uint16_t rsw_infer_base_tile(
 static bool rsw_is_prop_overlay_tile(uint16_t tid) {
     return (tid == TILE_TORCH || tid == TILE_SIGNPOST || tid == TILE_PILLAR ||
             tid == TILE_TREE || tid == TILE_FORGE || tid == TILE_SOUP_POT ||
-            tid == TILE_MIRROR || tid == TILE_CHEST_CLOSED || tid == TILE_CHEST_OPEN);
+            tid == TILE_MIRROR || tid == TILE_CHEST_CLOSED || tid == TILE_CHEST_OPEN ||
+            tid == TILE_FLOWER);
 }
 
 static void rsw_render_single_viewport(

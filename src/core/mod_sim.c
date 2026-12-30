@@ -1599,10 +1599,12 @@ static void sim_update_player(EngineContext *ctx, uint8_t idx) {
 
     /* Advance active step interpolation */
     if (p->step_progress > 0U) {
+        uint8_t step_anim_inc = (p->state == STATE_DASH || p->state == STATE_DODGE) ? 20U : 12U;
         held_dir = sim_held_dir_from_input(in);
         if (held_dir < 4U && p->step_progress <= (uint8_t)(p->step_speed * INPUT_BUFFER_TICKS)) {
             p->buffered_dir = held_dir; /* 4-frame input buffer */
         }
+        p->anim_phase = (uint8_t)(p->anim_phase + step_anim_inc);
         if (p->step_progress <= p->step_speed) {
             p->step_progress = 0U;
             sim_check_player_portal(ctx, idx);
@@ -1615,6 +1617,9 @@ static void sim_update_player(EngineContext *ctx, uint8_t idx) {
         if (p->step_progress > 0U) {
             return;
         }
+    } else if (p->state == STATE_IDLE) {
+        /* Gentle continuous idle breathing phase */
+        p->anim_phase = (uint8_t)(p->anim_phase + 2U);
     }
 
     /* Active action states: Combo, Dig, Dodge, Drink Soup */
@@ -1832,11 +1837,14 @@ static void sim_update_enemies(EngineContext *ctx) {
         }
 
         if (e->step_progress > 0U) {
+            e->anim_phase = (uint8_t)(e->anim_phase + 10U);
             if (e->step_progress <= e->step_speed) {
                 e->step_progress = 0U;
             } else {
                 e->step_progress = (uint8_t)(e->step_progress - e->step_speed);
             }
+        } else {
+            e->anim_phase = (uint8_t)(e->anim_phase + 3U);
         }
 
         /* Skip AI and BFS work for rooms with zero active players */
@@ -2138,6 +2146,7 @@ static void sim_update_npcs(EngineContext *ctx) {
         }
         n->anim_ticks++;
         if (n->step_progress > 0U) {
+            n->anim_phase = (uint8_t)(n->anim_phase + 10U);
             if (n->step_progress <= n->step_speed) {
                 n->step_progress = 0U;
             } else {
@@ -2145,6 +2154,7 @@ static void sim_update_npcs(EngineContext *ctx) {
             }
             continue;
         }
+        n->anim_phase = (uint8_t)(n->anim_phase + 2U);
 
         if (rt->assigned_owner != 0xFFU && rt->assigned_owner < ctx->local_players) {
             Actor *owner = &ctx->players[rt->assigned_owner];
@@ -3257,14 +3267,14 @@ void engine_step_frame(
 
     interp_alpha = (uint8_t)((ctx->accumulator_us * 255U) / SIM_TICK_US);
 
-    /* Update camera viewports with smooth interpolated positions + shake */
+    /* Update camera viewports with exact sub-tile center coordinates (+128 logical half-tile) */
     for (i = 0U; i < ctx->local_players; i++) {
         int32_t wx = 0;
         int32_t wy = 0;
         sim_get_actor_world_pos(&ctx->players[i], &wx, &wy);
         ctx->viewports[i].room_id = ctx->players[i].room_id;
-        ctx->viewports[i].cam_wx  = wx;
-        ctx->viewports[i].cam_wy  = wy;
+        ctx->viewports[i].cam_wx  = wx + (TILE_UNITS / 2);
+        ctx->viewports[i].cam_wy  = wy + (TILE_UNITS / 2);
         if (ctx->viewports[i].shake_ticks > 0U) {
             ctx->viewports[i].shake_ticks--;
         }

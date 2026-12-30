@@ -269,6 +269,70 @@ static int test_npc_and_double_tap_dash(void) {
     return 0;
 }
 
+static int test_camera_and_walk_anim(void) {
+    size_t total = ARENA_TOTAL_TIER1_BYTES + sizeof(EngineContext) + sizeof(RendererSwState) +
+                   sizeof(AssetManager) + audio_state_size() + 64U;
+    uint8_t *block = (uint8_t *)calloc(1U, total);
+    TEST_ASSERT(block != NULL, "calloc failed");
+
+    uint8_t *ptr = block + ARENA_TOTAL_TIER1_BYTES;
+    EngineContext *ctx = (EngineContext *)ptr; ptr += sizeof(EngineContext);
+    void *rmem = ptr; ptr += sizeof(RendererSwState);
+    AssetManager *assets = (AssetManager *)ptr; ptr += sizeof(AssetManager);
+    void *amem = ptr;
+
+    TEST_ASSERT(engine_init(ctx, block, ARENA_TOTAL_TIER1_BYTES,
+                            &g_render_sw_4bpp_vtable, rmem, assets, amem),
+                "engine_init failed");
+    g_render_sw_4bpp_vtable.init(rmem, sizeof(RendererSwState), assets);
+    audio_init(amem, audio_state_size(), 22050U, 2U);
+
+    uint16_t pads[4] = { BTN_START, 0U, 0U, 0U };
+    engine_step_frame(ctx, SIM_TICK_US, pads, 1U);
+    pads[0] = 0U;
+    engine_step_frame(ctx, SIM_TICK_US, pads, 1U);
+    sim_start_new_game(ctx, 1U);
+
+    /* Hold RIGHT across chained steps: verify zero camera wobble and non-zero anim_phase transitions */
+    pads[0] = BTN_RIGHT;
+    uint16_t sub_frame_mask = 0U;
+    int32_t t;
+    for (t = 0; t < 36; t++) {
+        int32_t wx = 0, wy = 0;
+        engine_step_frame(ctx, SIM_TICK_US, pads, 1U);
+        sim_get_actor_world_pos(&ctx->players[0], &wx, &wy);
+        int32_t rel_px_x = ((wx + 128) >> 4) - (ctx->viewports[0].cam_wx >> 4);
+        int32_t rel_px_y = ((wy + 224) >> 4) - (ctx->viewports[0].cam_wy >> 4);
+        TEST_ASSERT(rel_px_x == 0, "camera X must stay locked to player center with zero jitter");
+        TEST_ASSERT(rel_px_y == 6, "camera Y must stay locked to player foot offset with zero jitter");
+        uint8_t sub_f = (uint8_t)(((uint16_t)ctx->players[0].anim_phase >> 4) & 0x0FU);
+        sub_frame_mask |= (uint16_t)(1U << sub_f);
+    }
+    /* Count distinct walk animation frames visited */
+    int distinct = 0;
+    for (t = 0; t < 16; t++) {
+        if ((sub_frame_mask & (uint16_t)(1U << t)) != 0U) {
+            distinct++;
+        }
+    }
+    TEST_ASSERT(distinct >= 4, "player walk anim_phase must cycle across >= 4 distinct frames");
+
+    /* Release input and verify zero snap-on-stop */
+    pads[0] = 0U;
+    for (t = 0; t < 16; t++) {
+        int32_t wx = 0, wy = 0;
+        engine_step_frame(ctx, SIM_TICK_US, pads, 1U);
+        sim_get_actor_world_pos(&ctx->players[0], &wx, &wy);
+        TEST_ASSERT((((wx + 128) >> 4) - (ctx->viewports[0].cam_wx >> 4)) == 0,
+                    "camera X must not snap on stop");
+        TEST_ASSERT((((wy + 224) >> 4) - (ctx->viewports[0].cam_wy >> 4)) == 6,
+                    "camera Y must not snap on stop");
+    }
+
+    free(block);
+    return 0;
+}
+
 int main(void) {
     int fails = 0;
     fails += test_sizes_and_arenas();
@@ -277,6 +341,7 @@ int main(void) {
     fails += test_dsp_safety();
     fails += test_sim_movement_and_alpha();
     fails += test_npc_and_double_tap_dash();
+    fails += test_camera_and_walk_anim();
     if (fails == 0) {
         printf("ALL UNIT TESTS PASSED\n");
         return 0;

@@ -87,6 +87,20 @@
 
     <article class="build-card">
       <div class="build-header">
+        <span class="build-title">v5</span>
+        <a class="play-btn" href="builds/v5/index.html">Launch v5</a>
+      </div>
+      <div class="meta">2026-12-30 &middot; Visual Rescue, Walk Animation, Camera Lock &amp; Audio Polish &middot; WebAssembly</div>
+      <ul>
+        <li><strong>Exact-Color Palette Banks:</strong> Expanded <code>RPAK_MAX_PALETTES</code> to <code>128</code> (4 KB RAM); 26+ assets keep 1:1 exact original PNG RGB565 colors with zero global OKLab crush (<code>builds/v5/assets_tier1.rpak</code> = 220 KB).</li>
+        <li><strong>Bright Sunlit Village &amp; Redrawn Hero:</strong> Hand-plotted calm GBA <em>Minish Cap</em> meadow grass, warm sandstone plaza cobble, golden dirt paths, fixed transparent flower overlays, and expressive 96-frame Hero/Villager bodies with locked <code>(8, 22)</code> foot anchors.</li>
+        <li><strong>Walk Animation &amp; Camera Lock Fixed:</strong> Continuous <code>anim_phase</code> across chained steps for Hero, NPCs, and enemies; exact sub-tile camera rounding (zero wobble/snap-on-stop) + <code>60 Hz</code> rAF deadband.</li>
+        <li><strong>Browser Audio Rescue:</strong> Real browser <code>AudioContext.sampleRate</code> sync (<code>_wasm_audio_init</code>), <code>2048</code>-sample buffer, auto-unlock badge (<code>Audio: Tap / Live / Muted</code>), and balanced clip-free gain staging (<code>+3.5 dB</code> music, <code>-2.5 dB</code> SFX).</li>
+      </ul>
+    </article>
+
+    <article class="build-card">
+      <div class="build-header">
         <span class="build-title">v4</span>
         <a class="play-btn" href="builds/v4/index.html">Launch v4</a>
       </div>
