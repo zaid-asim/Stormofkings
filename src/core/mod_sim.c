@@ -1133,19 +1133,15 @@ static bool sim_try_interact_tile_or_npc(EngineContext *ctx, uint8_t player_idx)
                     sim_open_dialogue(ctx, "Gym Lobby: Left = Boss Fight | Right = Multiplayer PvP.");
                 }
             } else if (p->room_id == ROOM_ID_COMMUNITY) {
-                /* Open Caravan Export-Import Trade Market */
-                ctx->trade_cursor = 0U;
+                ctx->hub_kind = 1U;
+                ctx->hub_cursor = 0U;
                 ctx->shop_player_idx = player_idx;
-                ctx->app_mode = APP_MODE_TRADE;
+                ctx->app_mode = APP_MODE_HUB_MENU;
             } else if (p->room_id == ROOM_ID_RESTAURANT) {
-                /* Open Tavern Dice / Knucklebone Wager Minigame */
-                ctx->mini_kind = 2U;
-                ctx->mini_phase = 0U;
-                ctx->mini_score = 0U;
-                ctx->mini_cursor = 0U;
-                ctx->mini_target = 0U;
+                ctx->hub_kind = 2U;
+                ctx->hub_cursor = 0U;
                 ctx->shop_player_idx = player_idx;
-                ctx->app_mode = APP_MODE_MINIGAME;
+                ctx->app_mode = APP_MODE_HUB_MENU;
             } else {
                 sim_open_dialogue(ctx, "Carved stone sign: Explore carefully and watch for Stalkers.");
             }
@@ -1155,8 +1151,10 @@ static bool sim_try_interact_tile_or_npc(EngineContext *ctx, uint8_t player_idx)
         if (ftid == TILE_BED) {
             p->hp = p->max_hp;
             sim_save_active_profiles(ctx);
+            ctx->house_shop_cursor = 0U;
+            ctx->shop_player_idx = player_idx;
+            ctx->app_mode = APP_MODE_HOUSE_SHOP;
             sim_emit_audio(ctx, AUD_CMD_PLAY_SFX, SFX_GEM_PICKUP, sim_pan_for_player(ctx, player_idx), 180U, 0U);
-            sim_open_dialogue(ctx, "Rested soundly. Full hearts restored & progress saved.");
             return true;
         }
         if (ftid == TILE_WAGON) {
@@ -1378,9 +1376,13 @@ static void sim_try_sword_hit_enemies(EngineContext *ctx, uint8_t player_idx, ui
                 uint16_t secs = (uint16_t)(ctx->gym_fight_ticks / 60U);
                 uint16_t tenths = (uint16_t)(((ctx->gym_fight_ticks % 60U) * 10U) / 60U);
                 uint16_t score = (secs < 100U) ? (uint16_t)((100U - secs) * 25U + (uint16_t)sub * 200U) : 250U;
+                if ((ctx->village_projects & (1U << 3)) != 0U) {
+                    score = (uint16_t)((uint32_t)score + (uint32_t)score / 5U);
+                }
                 ctx->gym_score = score;
+                ctx->boss_medal_mask = (uint8_t)(ctx->boss_medal_mask | (uint8_t)(1U << (sub % 5U)));
                 ctx->gym_fight_ticks = 0U;
-                sim_add_gems(ctx, player_idx, 100U);
+                sim_add_gems_sat(ctx, player_idx, 100U);
                 if (ctx->profiles[player_idx].gym_rank < 4U) {
                     ctx->profiles[player_idx].gym_rank++;
                 }
@@ -1762,11 +1764,17 @@ static void sim_update_player(EngineContext *ctx, uint8_t idx) {
 
     p->anim_ticks++;
 
-    /* Automatic passive health regeneration (+2 HP = 1 full heart; 3x faster inside Hideout Barrel!) */
+    /* Automatic passive health regeneration (+2 HP = 1 full heart; faster in Barrel & upgraded Bed!) */
     if (p->hp > 0U && p->hp < p->max_hp &&
         p->state != STATE_DOWNED && p->state != STATE_FAINTED) {
         uint32_t regen_period = ((p->actor_flags & AFLAG_HIDDEN) != 0U) ? 180U :
                                 ((p->room_id == ROOM_ID_DUNGEON_F1) ? 540U : 300U);
+        uint32_t bed_bonus = (uint32_t)ctx->house_bed_tier * 45U;
+        if (regen_period > bed_bonus + 120U) {
+            regen_period -= bed_bonus;
+        } else if (regen_period > 120U) {
+            regen_period = 120U;
+        }
         if ((p->anim_ticks % regen_period) == 0U) {
             uint8_t next_hp = (uint8_t)(p->hp + 2U);
             p->hp = (next_hp > p->max_hp) ? p->max_hp : next_hp;
@@ -3261,6 +3269,29 @@ static void sim_tick_shop(EngineContext *ctx) {
     ctx->app_mode = APP_MODE_PLAY;
 }
 
+static void sim_advance_quest(EngineContext *ctx, uint8_t pidx) {
+    if (ctx->quest_kind == 0U || ctx->quest_goal == 0U) {
+        return;
+    }
+    if (ctx->quest_progress < ctx->quest_goal) {
+        ctx->quest_progress++;
+    }
+    if (ctx->quest_progress >= ctx->quest_goal) {
+        uint16_t reward = ctx->quest_reward;
+        uint8_t qk = ctx->quest_kind;
+        ctx->quest_kind = 0U;
+        ctx->quest_progress = 0U;
+        ctx->quest_goal = 0U;
+        ctx->quest_reward = 0U;
+        ctx->quest_completed_mask |= (uint32_t)(1U << (qk & 31U));
+        if (reward > 0U) {
+            sim_add_gems_sat(ctx, pidx, reward);
+        }
+        ctx->save_dirty = 1U;
+        sim_emit_audio(ctx, AUD_CMD_TRIGGER_FANFARE, 1U, 0U, 0U, 0U);
+    }
+}
+
 static void sim_tick_fishing(EngineContext *ctx) {
     PlayerInputState *in = &ctx->inputs[0];
     uint8_t pidx = (ctx->fish_player_idx < ctx->local_players) ? ctx->fish_player_idx : 0U;
@@ -3292,22 +3323,16 @@ static void sim_tick_fishing(EngineContext *ctx) {
             sim_open_dialogue(ctx, "Pulled too early! Wait for the bite.");
         }
     } else if (ctx->fish_state == 2U) {
-        /* Bite window active */
+        /* Bite window active: press A to HOOK and enter multi-tap reel-in! */
         if (input_just_pressed(in, BTN_A)) {
-            static const uint16_t k_fish_gems[4] = { 5U, 12U, 25U, 50U };
-            static const char *const k_fish_msg[4] = {
-                "Caught a River Minnow! +5 Gems.",
-                "Caught a Silver Perch! +12 Gems.",
-                "Caught a Golden Carp! +25 Gems.",
-                "Caught a Relic Koi! +50 Gems."
-            };
+            static const uint8_t  k_taps[4] = { 5U, 7U, 10U, 13U };
+            static const uint16_t k_secs[4] = { 600U, 600U, 540U, 480U };
             uint8_t r = (ctx->fish_rarity < 4U) ? ctx->fish_rarity : 0U;
-            sim_add_gems(ctx, pidx, k_fish_gems[r]);
-            ctx->save_dirty = 1U;
-            ctx->fish_state = 0U;
-            ctx->app_mode   = APP_MODE_PLAY;
-            sim_emit_audio(ctx, AUD_CMD_PLAY_SFX, SFX_GEM_PICKUP, 128U, 230U, 0U);
-            sim_open_dialogue(ctx, k_fish_msg[r]);
+            ctx->fish_state     = 5U; /* REELING! */
+            ctx->fish_taps      = 0U;
+            ctx->fish_taps_goal = k_taps[r];
+            ctx->fish_timer     = k_secs[r];
+            sim_emit_audio(ctx, AUD_CMD_PLAY_SFX, SFX_UI_CONFIRM, 128U, 200U, 0U);
             return;
         }
         if (ctx->fish_timer > 0U) {
@@ -3316,6 +3341,40 @@ static void sim_tick_fishing(EngineContext *ctx) {
             ctx->fish_state = 0U;
             ctx->app_mode   = APP_MODE_PLAY;
             sim_open_dialogue(ctx, "The fish slipped off the hook.");
+        }
+    } else if (ctx->fish_state == 5U) {
+        /* Multi-tap Reel-In phase: tap A until fish_taps >= fish_taps_goal before timer runs out! */
+        if (input_just_pressed(in, BTN_A)) {
+            ctx->fish_taps++;
+            sim_emit_audio(ctx, AUD_CMD_PLAY_SFX, SFX_FOOTSTEP, 128U, 190U, 0U);
+            if (ctx->fish_taps >= ctx->fish_taps_goal) {
+                static const uint16_t k_fish_gems[4] = { 8U, 18U, 35U, 70U };
+                static const char *const k_fish_msg[4] = {
+                    "Reeled River Minnow! +8 Gems.",
+                    "Reeled Silver Perch! +18 Gems.",
+                    "Reeled Golden Carp! +35 Gems.",
+                    "Reeled Crown Relic Koi! +70 Gems!"
+                };
+                uint8_t r = (ctx->fish_rarity < 4U) ? ctx->fish_rarity : 0U;
+                sim_add_gems_sat(ctx, pidx, k_fish_gems[r]);
+                ctx->museum_fish_mask = (uint8_t)(ctx->museum_fish_mask | (uint8_t)(1U << r));
+                if (ctx->quest_kind == 3U) {
+                    sim_advance_quest(ctx, pidx);
+                }
+                ctx->save_dirty = 1U;
+                ctx->fish_state = 0U;
+                ctx->app_mode   = APP_MODE_PLAY;
+                sim_emit_audio(ctx, AUD_CMD_PLAY_SFX, SFX_GEM_PICKUP, 128U, 235U, 0U);
+                sim_open_dialogue(ctx, k_fish_msg[r]);
+                return;
+            }
+        }
+        if (ctx->fish_timer > 0U) {
+            ctx->fish_timer--;
+        } else {
+            ctx->fish_state = 0U;
+            ctx->app_mode   = APP_MODE_PLAY;
+            sim_open_dialogue(ctx, "Line snapped! Tap A faster next time.");
         }
     } else {
         ctx->app_mode = APP_MODE_PLAY;
@@ -3399,15 +3458,15 @@ static void sim_tick_barrel(EngineContext *ctx) {
 }
 
 /* Deterministic daily Export-Import Caravan price helper (zero float, zero idle money) */
-static uint16_t sim_trade_price(uint16_t day_num, uint8_t good_idx, bool is_sell) {
+static uint16_t sim_trade_price(const EngineContext *ctx, uint8_t good_idx, bool is_sell) {
     static const uint16_t k_base[5] = { 18U, 28U, 22U, 42U, 14U };
     uint32_t h;
     int32_t swing;
     uint16_t buy_price;
-    if (good_idx >= 5U) {
+    if (ctx == NULL || good_idx >= 5U) {
         return 0U;
     }
-    h = sim_hash_u32((uint32_t)day_num * 53U + (uint32_t)good_idx * 19U + 7U);
+    h = sim_hash_u32((uint32_t)ctx->day_number * 53U + (uint32_t)good_idx * 19U + 7U);
     swing = (int32_t)(h % 13U) - 5; /* -5 .. +7 */
     if ((int32_t)k_base[good_idx] + swing < 8) {
         buy_price = 8U;
@@ -3415,8 +3474,16 @@ static uint16_t sim_trade_price(uint16_t day_num, uint8_t good_idx, bool is_sell
         buy_price = (uint16_t)((int32_t)k_base[good_idx] + swing);
     }
     if (is_sell) {
-        /* Sell rate reflects daily regional demand: -2..+6 spread, never infinite loop on same day */
-        return (buy_price > 2U) ? (uint16_t)(buy_price - 2U) : buy_price;
+        /* Sell rate reflects daily regional demand; Market upgrade adds +2G capped at buy_price - 1U */
+        uint16_t sell_price = (buy_price > 2U) ? (uint16_t)(buy_price - 2U) : buy_price;
+        if ((ctx->village_projects & (1U << 2)) != 0U) {
+            uint16_t cap = (buy_price > 1U) ? (uint16_t)(buy_price - 1U) : buy_price;
+            sell_price = (uint16_t)(sell_price + 2U);
+            if (sell_price > cap) {
+                sell_price = cap;
+            }
+        }
+        return sell_price;
     }
     return buy_price;
 }
@@ -3448,7 +3515,7 @@ static void sim_tick_trade(EngineContext *ctx) {
     }
     if (g < 5U && input_just_pressed(in, BTN_A)) {
         /* Buy 1 unit of regional good (max 20 per good, atomic spend-before-grant) */
-        uint16_t cost = sim_trade_price(ctx->day_number, g, false);
+        uint16_t cost = sim_trade_price(ctx, g, false);
         if (ctx->trade_stock[g] >= 20U) {
             sim_emit_audio(ctx, AUD_CMD_UI_FEEDBACK, SFX_UI_CANCEL, 0U, 0U, 0U);
         } else if (sim_spend_gems(ctx, pidx, cost)) {
@@ -3461,7 +3528,7 @@ static void sim_tick_trade(EngineContext *ctx) {
     } else if (g < 5U && input_just_pressed(in, BTN_RIGHT)) {
         /* Sell 1 unit of regional good (anti-exploit stock decrement before saturating payout) */
         if (ctx->trade_stock[g] > 0U) {
-            uint16_t payout = sim_trade_price(ctx->day_number, g, true);
+            uint16_t payout = sim_trade_price(ctx, g, true);
             ctx->trade_stock[g]--;
             sim_add_gems_sat(ctx, pidx, payout);
             sim_emit_audio(ctx, AUD_CMD_PLAY_SFX, SFX_GEM_PICKUP, 128U, 215U, 0U);
@@ -3476,6 +3543,13 @@ static void sim_tick_minigame(EngineContext *ctx) {
     uint8_t pidx = (ctx->shop_player_idx < ctx->local_players) ? ctx->shop_player_idx : 0U;
 
     if (input_just_pressed(in, BTN_B) || input_just_pressed(in, BTN_START)) {
+        if (ctx->mini_kind == 3U && ctx->wheel_spin_ticks > 0U) {
+            return; /* Let paid wheel spin complete before exiting */
+        }
+        if (ctx->mini_kind == 4U && ctx->sh_score > ctx->shooter_best) {
+            ctx->shooter_best = ctx->sh_score;
+            ctx->save_dirty = 1U;
+        }
         ctx->app_mode = APP_MODE_PLAY;
         sim_emit_audio(ctx, AUD_CMD_UI_FEEDBACK, SFX_UI_CANCEL, 0U, 0U, 0U);
         return;
@@ -3546,6 +3620,186 @@ static void sim_tick_minigame(EngineContext *ctx) {
                 sim_open_dialogue(ctx, "Not enough gems for that wager.");
             }
         }
+    } else if (ctx->mini_kind == 3U) {
+        /* Spin-a-Wheel (wedges 1..8, capped stakes 10/25/50G) */
+        static const uint16_t k_wheel_stakes[3] = { 10U, 25U, 50U };
+        uint16_t stake = k_wheel_stakes[ctx->wheel_stake_idx % 3U];
+        if (ctx->wheel_pick < 1U || ctx->wheel_pick > 8U) {
+            ctx->wheel_pick = 1U;
+        }
+        if (ctx->wheel_spin_ticks > 0U) {
+            uint8_t step_div = (ctx->wheel_spin_ticks > 60U) ? 2U :
+                               ((ctx->wheel_spin_ticks > 30U) ? 4U : 8U);
+            if ((ctx->wheel_spin_ticks % step_div) == 0U) {
+                ctx->wheel_pos = (uint8_t)((ctx->wheel_pos + 1U) & 7U);
+                sim_emit_audio(ctx, AUD_CMD_UI_FEEDBACK, SFX_UI_CURSOR, 0U, 0U, 0U);
+            }
+            ctx->wheel_spin_ticks--;
+            if (ctx->wheel_spin_ticks == 0U) {
+                uint8_t landed = (uint8_t)((ctx->wheel_pos & 7U) + 1U);
+                uint8_t pick = ctx->wheel_pick;
+                uint8_t diff = (uint8_t)((landed + 8U - pick) % 8U);
+                char wmsg[96];
+                sim_copy_str(wmsg, sizeof(wmsg), "Wheel landed on ");
+                sim_append_u32(wmsg, sizeof(wmsg), landed);
+                sim_append_str(wmsg, sizeof(wmsg), " (pick ");
+                sim_append_u32(wmsg, sizeof(wmsg), pick);
+                sim_append_str(wmsg, sizeof(wmsg), ") - ");
+                if (diff == 0U) {
+                    uint16_t payout = (uint16_t)(stake * 6U);
+                    sim_add_gems_sat(ctx, pidx, payout);
+                    sim_append_str(wmsg, sizeof(wmsg), "JACKPOT +");
+                    sim_append_u32(wmsg, sizeof(wmsg), payout);
+                    sim_append_str(wmsg, sizeof(wmsg), "G!");
+                    sim_emit_audio(ctx, AUD_CMD_TRIGGER_FANFARE, 2U, 0U, 0U, 0U);
+                } else if (diff == 1U || diff == 7U) {
+                    uint16_t payout = (uint16_t)(((uint32_t)stake * 3U) / 2U);
+                    sim_add_gems_sat(ctx, pidx, payout);
+                    sim_append_str(wmsg, sizeof(wmsg), "NEAR +");
+                    sim_append_u32(wmsg, sizeof(wmsg), payout);
+                    sim_append_str(wmsg, sizeof(wmsg), "G!");
+                    sim_emit_audio(ctx, AUD_CMD_PLAY_SFX, SFX_GEM_PICKUP, 128U, 210U, 0U);
+                } else {
+                    sim_append_str(wmsg, sizeof(wmsg), "House wins.");
+                    sim_emit_audio(ctx, AUD_CMD_UI_FEEDBACK, SFX_UI_CANCEL, 0U, 0U, 0U);
+                }
+                ctx->app_mode = APP_MODE_PLAY;
+                sim_open_dialogue(ctx, wmsg);
+            }
+        } else {
+            if (input_just_pressed(in, BTN_LEFT)) {
+                ctx->wheel_pick = (ctx->wheel_pick <= 1U) ? 8U : (uint8_t)(ctx->wheel_pick - 1U);
+                sim_emit_audio(ctx, AUD_CMD_UI_FEEDBACK, SFX_UI_CURSOR, 0U, 0U, 0U);
+            } else if (input_just_pressed(in, BTN_RIGHT)) {
+                ctx->wheel_pick = (ctx->wheel_pick >= 8U) ? 1U : (uint8_t)(ctx->wheel_pick + 1U);
+                sim_emit_audio(ctx, AUD_CMD_UI_FEEDBACK, SFX_UI_CURSOR, 0U, 0U, 0U);
+            } else if (input_just_pressed(in, BTN_UP)) {
+                ctx->wheel_stake_idx = (uint8_t)((ctx->wheel_stake_idx + 2U) % 3U);
+                sim_emit_audio(ctx, AUD_CMD_UI_FEEDBACK, SFX_UI_CURSOR, 0U, 0U, 0U);
+            } else if (input_just_pressed(in, BTN_DOWN)) {
+                ctx->wheel_stake_idx = (uint8_t)((ctx->wheel_stake_idx + 1U) % 3U);
+                sim_emit_audio(ctx, AUD_CMD_UI_FEEDBACK, SFX_UI_CURSOR, 0U, 0U, 0U);
+            } else if (input_just_pressed(in, BTN_A)) {
+                if (sim_spend_gems(ctx, pidx, stake)) {
+                    uint32_t wh = sim_hash_u32(ctx->sim_tick_count * 137U +
+                                               (uint32_t)ctx->wheel_pick * 19U + pidx);
+                    ctx->wheel_pos = (uint8_t)(wh & 7U);
+                    ctx->wheel_spin_ticks = 90U;
+                    sim_emit_audio(ctx, AUD_CMD_PLAY_SFX, SFX_UI_CONFIRM, 128U, 200U, 0U);
+                } else {
+                    sim_emit_audio(ctx, AUD_CMD_UI_FEEDBACK, SFX_UI_CANCEL, 0U, 0U, 0U);
+                    ctx->app_mode = APP_MODE_PLAY;
+                    sim_open_dialogue(ctx, "Not enough gems to spin the wheel.");
+                }
+            }
+        }
+    } else if (ctx->mini_kind == 4U) {
+        /* Sky-Skiff Space Shooter arcade minigame */
+        uint8_t espeed = (uint8_t)((ctx->sh_wave > 2U) ? 2U : 1U);
+        uint8_t active_enemies = 0U;
+        uint8_t ei;
+
+        if (input_is_held(in, BTN_LEFT)) {
+            ctx->sh_px = (ctx->sh_px > 15U) ? (uint8_t)(ctx->sh_px - 3U) : 12U;
+        }
+        if (input_is_held(in, BTN_RIGHT)) {
+            ctx->sh_px = (ctx->sh_px < 145U) ? (uint8_t)(ctx->sh_px + 3U) : 148U;
+        }
+
+        if (ctx->sh_cd > 0U) {
+            ctx->sh_cd--;
+        }
+        if (input_is_held(in, BTN_A) && ctx->sh_cd == 0U && ctx->sh_by == 0U) {
+            ctx->sh_bx = ctx->sh_px;
+            ctx->sh_by = 104U;
+            ctx->sh_cd = 10U;
+            sim_emit_audio(ctx, AUD_CMD_PLAY_SFX, SFX_SWORD_1, 128U, 170U, 0U);
+        }
+
+        if (ctx->sh_by > 0U) {
+            ctx->sh_by = (ctx->sh_by > 5U) ? (uint8_t)(ctx->sh_by - 5U) : 0U;
+        }
+
+        for (ei = 0U; ei < 6U; ei++) {
+            if (ctx->sh_ey[ei] > 0U) {
+                active_enemies++;
+            }
+        }
+
+        for (ei = 0U; ei < 6U; ei++) {
+            if (ctx->sh_ey[ei] == 0U) {
+                uint32_t sp = sim_hash_u32(ctx->sim_tick_count * 31U +
+                                           (uint32_t)ei * 97U + ctx->sh_score);
+                if (active_enemies < 2U || (sp % 28U) == 0U) {
+                    ctx->sh_ex[ei] = (uint8_t)(16U + ((sp >> 8) % 129U));
+                    ctx->sh_ey[ei] = 8U;
+                    active_enemies++;
+                }
+                continue;
+            }
+
+            ctx->sh_ey[ei] = (uint8_t)(ctx->sh_ey[ei] + espeed);
+
+            /* Bolt-enemy collision */
+            if (ctx->sh_by > 0U) {
+                int16_t bdx = (int16_t)((int16_t)ctx->sh_bx - (int16_t)ctx->sh_ex[ei]);
+                int16_t bdy = (int16_t)((int16_t)ctx->sh_by - (int16_t)ctx->sh_ey[ei]);
+                if (sim_abs_i16(bdx) <= 9 && sim_abs_i16(bdy) <= 9) {
+                    uint32_t rh = sim_hash_u32(ctx->sim_tick_count * 193U +
+                                               (uint32_t)ei * 71U + ctx->sh_score);
+                    ctx->sh_by = 0U;
+                    if (ctx->sh_score <= 65520U) {
+                        ctx->sh_score = (uint16_t)(ctx->sh_score + 10U);
+                    }
+                    ctx->sh_wave = (uint8_t)(1U + (ctx->sh_score / 80U));
+                    if (ctx->sh_wave > 99U) {
+                        ctx->sh_wave = 99U;
+                    }
+                    ctx->sh_ex[ei] = (uint8_t)(16U + (rh % 129U));
+                    ctx->sh_ey[ei] = 8U;
+                    sim_emit_audio(ctx, AUD_CMD_PLAY_SFX, SFX_HIT_IMPACT, 128U, 200U, 0U);
+                    continue;
+                }
+            }
+
+            /* Enemy-ship collision or bottom breach */
+            {
+                int16_t pdx = (int16_t)((int16_t)ctx->sh_px - (int16_t)ctx->sh_ex[ei]);
+                int16_t pdy = (int16_t)(104 - (int16_t)ctx->sh_ey[ei]);
+                if ((sim_abs_i16(pdx) <= 9 && sim_abs_i16(pdy) <= 9) || ctx->sh_ey[ei] >= 116U) {
+                    ctx->sh_ey[ei] = 0U;
+                    if (ctx->sh_lives > 0U) {
+                        ctx->sh_lives--;
+                    }
+                    sim_emit_audio(ctx, AUD_CMD_PLAY_SFX, SFX_PLAYER_HURT, 128U, 210U, 0U);
+                    if (ctx->sh_lives == 0U) {
+                        uint16_t prize = (uint16_t)(ctx->sh_score / 10U);
+                        char smsg[96];
+                        if (prize > 60U) {
+                            prize = 60U;
+                        }
+                        if (ctx->sh_score > ctx->shooter_best) {
+                            ctx->shooter_best = ctx->sh_score;
+                            ctx->save_dirty = 1U;
+                        }
+                        if (prize > 0U) {
+                            sim_add_gems_sat(ctx, pidx, prize);
+                        }
+                        sim_copy_str(smsg, sizeof(smsg), "Sky-Skiff Over! Score:");
+                        sim_append_u32(smsg, sizeof(smsg), ctx->sh_score);
+                        sim_append_str(smsg, sizeof(smsg), " Best:");
+                        sim_append_u32(smsg, sizeof(smsg), ctx->shooter_best);
+                        sim_append_str(smsg, sizeof(smsg), " (+");
+                        sim_append_u32(smsg, sizeof(smsg), prize);
+                        sim_append_str(smsg, sizeof(smsg), "G)");
+                        ctx->app_mode = APP_MODE_PLAY;
+                        sim_emit_audio(ctx, AUD_CMD_TRIGGER_FANFARE, (prize >= 20U) ? 2U : 1U, 0U, 0U, 0U);
+                        sim_open_dialogue(ctx, smsg);
+                        return;
+                    }
+                }
+            }
+        }
     } else {
         ctx->app_mode = APP_MODE_PLAY;
     }
@@ -3573,6 +3827,215 @@ static void sim_tick_loading(EngineContext *ctx) {
         ctx->app_mode = (ctx->loading_next_mode != 0U) ? ctx->loading_next_mode : APP_MODE_PLAY;
         ctx->loading_next_mode = 0U;
     }
+}
+
+static void sim_tick_house_shop(EngineContext *ctx) {
+    static const uint16_t k_house_costs[4][3] = {
+        { 80U, 220U, 500U }, /* Bed: Straw -> Oak -> Velvet -> Royal */
+        { 50U, 100U, 180U }, /* Rug */
+        { 60U, 140U, 260U }, /* Wall */
+        { 40U,  90U, 160U }  /* Lantern */
+    };
+    static const char *const k_house_msgs[4] = {
+        "Upgraded your Bed! Faster HP recovery.",
+        "Laid a new woven Rug in your home!",
+        "Refinished your home Wall style!",
+        "Swapped your home Lantern glow!"
+    };
+    PlayerInputState *in = &ctx->inputs[0];
+    uint8_t pidx = (ctx->shop_player_idx < ctx->local_players) ? ctx->shop_player_idx : 0U;
+
+    if (input_just_pressed(in, BTN_UP)) {
+        ctx->house_shop_cursor = (uint8_t)((ctx->house_shop_cursor + 4U) % 5U);
+        sim_emit_audio(ctx, AUD_CMD_UI_FEEDBACK, SFX_UI_CURSOR, 0U, 0U, 0U);
+        return;
+    }
+    if (input_just_pressed(in, BTN_DOWN)) {
+        ctx->house_shop_cursor = (uint8_t)((ctx->house_shop_cursor + 1U) % 5U);
+        sim_emit_audio(ctx, AUD_CMD_UI_FEEDBACK, SFX_UI_CURSOR, 0U, 0U, 0U);
+        return;
+    }
+    if (input_just_pressed(in, BTN_B) || input_just_pressed(in, BTN_START)) {
+        ctx->app_mode = APP_MODE_PLAY;
+        sim_emit_audio(ctx, AUD_CMD_UI_FEEDBACK, SFX_UI_CANCEL, 0U, 0U, 0U);
+        return;
+    }
+    if (!input_just_pressed(in, BTN_A)) {
+        return;
+    }
+    if (ctx->house_shop_cursor >= 4U) {
+        ctx->app_mode = APP_MODE_PLAY;
+        sim_emit_audio(ctx, AUD_CMD_UI_FEEDBACK, SFX_UI_CONFIRM, 0U, 0U, 0U);
+        return;
+    }
+
+    {
+        uint8_t slot = ctx->house_shop_cursor;
+        uint8_t *tier = &ctx->house_bed_tier;
+        if (slot == 1U)      { tier = &ctx->house_rug_style; }
+        else if (slot == 2U) { tier = &ctx->house_wall_style; }
+        else if (slot == 3U) { tier = &ctx->house_lantern_col; }
+
+        if (*tier >= 3U) {
+            sim_emit_audio(ctx, AUD_CMD_UI_FEEDBACK, SFX_UI_CANCEL, 0U, 0U, 0U);
+            ctx->app_mode = APP_MODE_PLAY;
+            sim_open_dialogue(ctx, "Already upgraded to max tier!");
+        } else {
+            uint16_t cost = k_house_costs[slot][*tier];
+            if (sim_spend_gems(ctx, pidx, cost)) {
+                (*tier)++;
+                ctx->save_dirty = 1U;
+                sim_emit_audio(ctx, AUD_CMD_PLAY_SFX, SFX_GEM_PICKUP,
+                               sim_pan_for_player(ctx, pidx), 220U, 0U);
+                ctx->app_mode = APP_MODE_PLAY;
+                sim_open_dialogue(ctx, k_house_msgs[slot]);
+            } else {
+                sim_emit_audio(ctx, AUD_CMD_UI_FEEDBACK, SFX_UI_CANCEL, 0U, 0U, 0U);
+                ctx->app_mode = APP_MODE_PLAY;
+                sim_open_dialogue(ctx, "Need more gems for that home upgrade.");
+            }
+        }
+    }
+}
+
+static void sim_tick_restore(EngineContext *ctx) {
+    static const uint16_t k_restore_costs[5] = { 150U, 250U, 350U, 450U, 750U };
+    static const char *const k_restore_msgs[5] = {
+        "Square Fountain restored! Village shines brighter.",
+        "Lantern Walk lit! Warm dusk light across town.",
+        "Grand Market open! Caravan sells fetch more gold.",
+        "Festival Banners hung! +20% Gym Boss scores.",
+        "Village Crown monument built! Legend of the valley!"
+    };
+    PlayerInputState *in = &ctx->inputs[0];
+    uint8_t pidx = (ctx->shop_player_idx < ctx->local_players) ? ctx->shop_player_idx : 0U;
+
+    if (input_just_pressed(in, BTN_UP)) {
+        ctx->restore_cursor = (uint8_t)((ctx->restore_cursor + 5U) % 6U);
+        sim_emit_audio(ctx, AUD_CMD_UI_FEEDBACK, SFX_UI_CURSOR, 0U, 0U, 0U);
+        return;
+    }
+    if (input_just_pressed(in, BTN_DOWN)) {
+        ctx->restore_cursor = (uint8_t)((ctx->restore_cursor + 1U) % 6U);
+        sim_emit_audio(ctx, AUD_CMD_UI_FEEDBACK, SFX_UI_CURSOR, 0U, 0U, 0U);
+        return;
+    }
+    if (input_just_pressed(in, BTN_B) || input_just_pressed(in, BTN_START)) {
+        ctx->app_mode = APP_MODE_PLAY;
+        sim_emit_audio(ctx, AUD_CMD_UI_FEEDBACK, SFX_UI_CANCEL, 0U, 0U, 0U);
+        return;
+    }
+    if (!input_just_pressed(in, BTN_A)) {
+        return;
+    }
+    if (ctx->restore_cursor >= 5U) {
+        ctx->app_mode = APP_MODE_PLAY;
+        sim_emit_audio(ctx, AUD_CMD_UI_FEEDBACK, SFX_UI_CONFIRM, 0U, 0U, 0U);
+        return;
+    }
+
+    {
+        uint8_t idx = ctx->restore_cursor;
+        uint8_t bit = (uint8_t)(1U << idx);
+        if ((ctx->village_projects & bit) != 0U) {
+            sim_emit_audio(ctx, AUD_CMD_UI_FEEDBACK, SFX_UI_CANCEL, 0U, 0U, 0U);
+            ctx->app_mode = APP_MODE_PLAY;
+            sim_open_dialogue(ctx, "That restoration project is already funded!");
+        } else if (sim_spend_gems(ctx, pidx, k_restore_costs[idx])) {
+            ctx->village_projects = (uint8_t)(ctx->village_projects | bit);
+            ctx->save_dirty = 1U;
+            sim_emit_audio(ctx, AUD_CMD_TRIGGER_FANFARE, (idx == 4U) ? 3U : 2U, 0U, 0U, 0U);
+            ctx->app_mode = APP_MODE_PLAY;
+            sim_open_dialogue(ctx, k_restore_msgs[idx]);
+        } else {
+            sim_emit_audio(ctx, AUD_CMD_UI_FEEDBACK, SFX_UI_CANCEL, 0U, 0U, 0U);
+            ctx->app_mode = APP_MODE_PLAY;
+            sim_open_dialogue(ctx, "Need more gems to fund this project.");
+        }
+    }
+}
+
+static void sim_tick_museum(EngineContext *ctx) {
+    PlayerInputState *in = &ctx->inputs[0];
+    if (input_just_pressed(in, BTN_A) || input_just_pressed(in, BTN_B) ||
+        input_just_pressed(in, BTN_START)) {
+        ctx->app_mode = APP_MODE_PLAY;
+        sim_emit_audio(ctx, AUD_CMD_UI_FEEDBACK, SFX_UI_CONFIRM, 0U, 0U, 0U);
+    }
+}
+
+static void sim_tick_hub_menu(EngineContext *ctx) {
+    PlayerInputState *in = &ctx->inputs[0];
+    uint8_t count = (ctx->hub_kind == 2U) ? 3U : 5U;
+
+    if (input_just_pressed(in, BTN_UP)) {
+        ctx->hub_cursor = (uint8_t)((ctx->hub_cursor + count - 1U) % count);
+        sim_emit_audio(ctx, AUD_CMD_UI_FEEDBACK, SFX_UI_CURSOR, 0U, 0U, 0U);
+        return;
+    }
+    if (input_just_pressed(in, BTN_DOWN)) {
+        ctx->hub_cursor = (uint8_t)((ctx->hub_cursor + 1U) % count);
+        sim_emit_audio(ctx, AUD_CMD_UI_FEEDBACK, SFX_UI_CURSOR, 0U, 0U, 0U);
+        return;
+    }
+    if (input_just_pressed(in, BTN_B) || input_just_pressed(in, BTN_START)) {
+        ctx->app_mode = APP_MODE_PLAY;
+        sim_emit_audio(ctx, AUD_CMD_UI_FEEDBACK, SFX_UI_CANCEL, 0U, 0U, 0U);
+        return;
+    }
+    if (!input_just_pressed(in, BTN_A)) {
+        return;
+    }
+
+    if (ctx->hub_kind == 2U) {
+        /* Restaurant Games: 0=Tavern Dice, 1=Spin-a-Wheel, 2=Leave */
+        if (ctx->hub_cursor == 0U) {
+            ctx->mini_kind   = 2U;
+            ctx->mini_phase  = 0U;
+            ctx->mini_score  = 0U;
+            ctx->mini_cursor = 0U;
+            ctx->mini_target = 0U;
+            ctx->app_mode    = APP_MODE_MINIGAME;
+        } else if (ctx->hub_cursor == 1U) {
+            ctx->mini_kind        = 3U;
+            ctx->wheel_pick       = 1U;
+            ctx->wheel_pos        = 0U;
+            ctx->wheel_stake_idx  = 0U;
+            ctx->wheel_spin_ticks = 0U;
+            ctx->app_mode         = APP_MODE_MINIGAME;
+        } else {
+            ctx->app_mode = APP_MODE_PLAY;
+        }
+    } else {
+        /* Community Hall: 0=Caravan Trade, 1=Restoration, 2=Sky-Skiff, 3=Museum, 4=Leave */
+        if (ctx->hub_cursor == 0U) {
+            ctx->trade_cursor = 0U;
+            ctx->app_mode     = APP_MODE_TRADE;
+        } else if (ctx->hub_cursor == 1U) {
+            ctx->restore_cursor = 0U;
+            ctx->app_mode       = APP_MODE_RESTORE;
+        } else if (ctx->hub_cursor == 2U) {
+            uint8_t si;
+            ctx->mini_kind = 4U;
+            ctx->sh_px     = 80U;
+            ctx->sh_bx     = 0U;
+            ctx->sh_by     = 0U;
+            ctx->sh_cd     = 0U;
+            ctx->sh_wave   = 1U;
+            ctx->sh_lives  = 3U;
+            ctx->sh_score  = 0U;
+            for (si = 0U; si < 6U; si++) {
+                ctx->sh_ex[si] = 0U;
+                ctx->sh_ey[si] = 0U;
+            }
+            ctx->app_mode = APP_MODE_MINIGAME;
+        } else if (ctx->hub_cursor == 3U) {
+            ctx->app_mode = APP_MODE_MUSEUM;
+        } else {
+            ctx->app_mode = APP_MODE_PLAY;
+        }
+    }
+    sim_emit_audio(ctx, AUD_CMD_UI_FEEDBACK, SFX_UI_CONFIRM, 0U, 0U, 0U);
 }
 
 /* =========================================================================
@@ -4232,6 +4695,22 @@ void sim_tick_60hz(EngineContext *ctx) {
     }
     if (ctx->app_mode == APP_MODE_LOADING) {
         sim_tick_loading(ctx);
+        return;
+    }
+    if (ctx->app_mode == APP_MODE_HOUSE_SHOP) {
+        sim_tick_house_shop(ctx);
+        return;
+    }
+    if (ctx->app_mode == APP_MODE_RESTORE) {
+        sim_tick_restore(ctx);
+        return;
+    }
+    if (ctx->app_mode == APP_MODE_MUSEUM) {
+        sim_tick_museum(ctx);
+        return;
+    }
+    if (ctx->app_mode == APP_MODE_HUB_MENU) {
+        sim_tick_hub_menu(ctx);
         return;
     }
     if (ctx->anvil_buff_ticks > 0U) {

@@ -1,0 +1,42 @@
+{
+  "name": "Zaid Asim",
+  "version": "1.2.0",
+  "description": "Classic top-down 2D dungeon heist, village life, and 4-player crossplay adventure built in bare-metal C99 + WebAssembly.",
+  "launch_path": "/index.html",
+  "type": "web",
+  "developer": {
+    "name": "Zaid Asim Team",
+    "url": "https://github.com/zaid-asim/Stormofkings"
+  },
+  "default_locale": "en",
+  "locales": {
+    "en": {
+      "name": "Zaid Asim",
+      "description": "Explore ancient limestone vaults, evade Stalkers, trade with 20 villagers, and play 1-4P local or online crossplay."
+    }
+  },
+  "orientation": [
+    "landscape",
+    "portrait"
+  ],
+  "fullscreen": true,
+  "cursor": false,
+  "chrome": {
+    "statusbar": "overlap"
+  },
+  "icons": {
+    "56": "/icons/icon-56.png",
+    "112": "/icons/icon-112.png",
+    "128": "/icons/icon-128.png"
+  },
+  "permissions": {
+    "audio-channel-content": {
+      "description": "Procedural C99 FM/Karplus-Strong music and SFX playback."
+    }
+  },
+  "theme_color": "#121016",
+  "background_color": "#121016",
+  "categories": [
+    "games"
+  ]
+}

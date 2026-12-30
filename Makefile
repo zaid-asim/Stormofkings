@@ -1,7 +1,7 @@
 CC        ?= gcc
 EMCC      ?= emcc
 PYTHON    ?= python3
-BUILD_VER ?= v12
+BUILD_VER ?= v13
 WASM_DIR  := builds/$(BUILD_VER)
 
 ifeq ($(filter v1 v2 v3 v4 v5,$(BUILD_VER)),)

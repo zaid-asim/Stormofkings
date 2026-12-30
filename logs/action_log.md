@@ -394,3 +394,11 @@ All timestamps are UTC. Secrets, tokens, credentials, and raw private chain-of-t
 - Added `ROOM_ID_RESTAURANT` (`assets_src/maps/restaurant.json`), `APP_MODE_TRADE` (5 daily export-import goods), `APP_MODE_MINIGAME` (Anvil Rhythm + Tavern Dice), `APP_MODE_LOADING` & `APP_MODE_CUTSCENE` (Dawn Arrival), portable `tonic_count`, Best-of-3 `pvp_wins[4]`, saturating gem helper, and WebGL2 HDR-Bloom/Upscaler in `builds/v12/index.html`.
 - Honored all locked rules: single static dungeon (no floors), **zero wanted system**, zero animals, zero tree shadows, zero party system, full-visibility dungeons, zero subagents.
 - All gates exit 0: `make audit`, `make test`, `make san`, `make server` (`36,000` ticks), `make pc` (`316 KB`), `make previews`, `make wasm` (`600 KB`), `node --check`.
+
+---
+
+## Session 012 — 2026-12-30T16:42Z (`builds/v13/` Release — From-Scratch Village, Full Core Loop, Minigames, Loopback & Porting Kit)
+
+- Rebuilt `assets_src/maps/village.json` from scratch (148/148 NPC waypoints walkable), added 5 visible Village Restoration Projects, Home Upgrades (Bed/Rug/Wall/Lantern), Trophy Museum, Hub Menus, multi-tap Fishing (`5/7/10/13` taps), Spin-a-Wheel (`1–8`), and Sky-Skiff Space Shooter arcade cabinet.
+- Hardened `tools/net_relay.js` & passed `node tests/test_net_loopback.js` (**71 assertions**). Added `ports/platforms_matrix.h` (12 targets), `ports/jiogames/manifest.webapp`, `ports/README.md`, and `docs/PLATFORM_PORTING_AND_PUBLISH_GUIDE.md`.
+- All gates exit 0: `make audit`, `make test`, `make san`, `make server` (`36,000` ticks, `104,448 B`), `make pc`, `make previews`, `make wasm` (`builds/v13/` = `716 KB`, `2 MB` heap). Visually inspected `v13_village.png` & `v13_split4.png`.

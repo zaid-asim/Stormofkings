@@ -560,8 +560,12 @@ enum {
     APP_MODE_BARREL    = 6,
     APP_MODE_TRADE     = 7, /* Caravan Export-Import Trade Market */
     APP_MODE_MINIGAME  = 8, /* Anvil Rhythm / Tavern Dice minigames */
-    APP_MODE_CUTSCENE  = 9, /* Dawn Arrival / Descent cinema letterbox */
-    APP_MODE_LOADING   = 10 /* Smooth zone transition crest screen */
+    APP_MODE_CUTSCENE   = 9,  /* Dawn Arrival / Descent cinema letterbox */
+    APP_MODE_LOADING    = 10, /* Smooth zone transition crest screen */
+    APP_MODE_HOUSE_SHOP = 11, /* Customize Bed/Rug/Wall/Lantern with Gems */
+    APP_MODE_RESTORE    = 12, /* 5 Visible Village Restoration Projects */
+    APP_MODE_MUSEUM     = 13, /* Community Center Trophy & Fish Museum */
+    APP_MODE_HUB_MENU   = 14  /* Community/Restaurant activity chooser */
 };
 
 /* Per-player input history for edge detection & double-tap dash */
@@ -664,6 +668,37 @@ typedef struct EngineContext {
     uint8_t  loading_next_mode; /* mode restored when loading completes */
     uint16_t anvil_buff_ticks;  /* tempered blade bonus duration */
     uint32_t quest_completed_mask; /* anti-dup claim flags */
+
+    /* v13 Core Loop: Ownership, Restoration, Museum, Multi-Tap Fishing, Wheel & Sky-Skiff */
+    uint8_t  fish_taps;         /* taps landed during reel-in */
+    uint8_t  fish_taps_goal;    /* 5 / 7 / 10 / 13 taps by rarity */
+    uint8_t  house_bed_tier;    /* 0..3 Straw -> Oak -> Velvet -> Royal */
+    uint8_t  house_rug_style;   /* 0..3 */
+    uint8_t  house_wall_style;  /* 0..3 */
+    uint8_t  house_lantern_col; /* 0..3 */
+    uint8_t  house_shop_cursor; /* 0..4 */
+    uint8_t  restore_cursor;    /* 0..5 */
+    uint8_t  village_projects;  /* bits 0..4: Fountain, Lanterns, Market, Banners, Crown */
+    uint8_t  museum_fish_mask;  /* bits 0..3 caught species */
+    uint8_t  boss_medal_mask;   /* bits 0..4 defeated Gym Guardians */
+    uint8_t  hub_kind;          /* 1=Community Hall, 2=Restaurant Games */
+    uint8_t  hub_cursor;
+    /* Spin-a-Wheel (mini_kind = 3) */
+    uint8_t  wheel_pick;        /* 1..8 chosen wedge */
+    uint8_t  wheel_pos;         /* 0..7 current wedge */
+    uint8_t  wheel_spin_ticks;  /* >0 while decelerating */
+    uint8_t  wheel_stake_idx;   /* 0=10G, 1=25G, 2=50G */
+    /* Sky-Skiff Space Shooter (mini_kind = 4) */
+    uint8_t  sh_px;             /* player ship X (8..152) */
+    uint8_t  sh_bx;             /* bolt X */
+    uint8_t  sh_by;             /* bolt Y (0=inactive) */
+    uint8_t  sh_cd;             /* fire cooldown */
+    uint8_t  sh_wave;           /* wave counter */
+    uint8_t  sh_lives;          /* 3 lives */
+    uint8_t  sh_ex[6];          /* meteor/drone X */
+    uint8_t  sh_ey[6];          /* meteor/drone Y (0=inactive) */
+    uint16_t sh_score;          /* live score */
+    uint16_t shooter_best;      /* persistent high score */
 
     /* Core world & entity pools inside SessionArena */
     RoomInstance     rooms[MAX_ACTIVE_ROOMS];

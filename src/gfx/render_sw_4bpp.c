@@ -3385,15 +3385,222 @@ static void rsw_render_shop_overlay(uint16_t *fb, const EngineContext *ctx) {
     }
 }
 
+static uint32_t rsw_str_len(const char *s) {
+    uint32_t n = 0U;
+    if (s == NULL) {
+        return 0U;
+    }
+    while (s[n] != '\0') {
+        n++;
+    }
+    return n;
+}
+
+static int32_t rsw_text_width(const char *s, int32_t scale) {
+    uint32_t n = rsw_str_len(s);
+    if (n == 0U || scale < 1) {
+        return 0;
+    }
+    return (int32_t)(n * 6U - 1U) * scale;
+}
+
+static void rsw_draw_text_centered(
+    uint16_t *fb,
+    const ViewportRect *rect,
+    int32_t center_x,
+    int32_t y,
+    const char *str,
+    uint16_t fg,
+    uint16_t shadow,
+    int32_t scale
+) {
+    int32_t w = rsw_text_width(str, scale);
+    render_sw_draw_text_5x7_scaled(fb, rect, center_x - (w / 2), y, str, fg, shadow, scale);
+}
+
+static void rsw_draw_stone_panel(
+    uint16_t *fb,
+    const ViewportRect *rect,
+    int32_t x,
+    int32_t y,
+    int32_t w,
+    int32_t h,
+    const char *title
+) {
+    rsw_rect_blend_clip(fb, rect, x + 2, y + 2, w, h, RSW_COL_OUTLINE_IND, 120U);
+    render_sw_rect_fill_clip(fb, rect, x, y, w, h, RSW_COL_TEXT_BG);
+    render_sw_rect_border_clip(fb, rect, x, y, w, h, RSW_COL_OUTLINE_IND);
+    render_sw_rect_border_clip(fb, rect, x + 1, y + 1, w - 2, h - 2, RSW_COL_STONE_LIGHT);
+    render_sw_rect_border_clip(fb, rect, x + 2, y + 2, w - 4, h - 4, RSW_COL_GOLD_DARK);
+    /* Crisp corner gold filigree brackets */
+    render_sw_rect_fill_clip(fb, rect, x + 2, y + 2, 5, 2, RSW_COL_GOLD_HI);
+    render_sw_rect_fill_clip(fb, rect, x + 2, y + 2, 2, 5, RSW_COL_GOLD_HI);
+    render_sw_rect_fill_clip(fb, rect, x + w - 7, y + 2, 5, 2, RSW_COL_GOLD_HI);
+    render_sw_rect_fill_clip(fb, rect, x + w - 4, y + 2, 2, 5, RSW_COL_GOLD_HI);
+    render_sw_rect_fill_clip(fb, rect, x + 2, y + h - 4, 5, 2, RSW_COL_GOLD_MID);
+    render_sw_rect_fill_clip(fb, rect, x + 2, y + h - 7, 2, 5, RSW_COL_GOLD_MID);
+    render_sw_rect_fill_clip(fb, rect, x + w - 7, y + h - 4, 5, 2, RSW_COL_GOLD_MID);
+    render_sw_rect_fill_clip(fb, rect, x + w - 4, y + h - 7, 2, 5, RSW_COL_GOLD_MID);
+    if (title != NULL && title[0] != '\0') {
+        rsw_draw_text_centered(fb, rect, x + (w / 2), y + 9, title, RSW_COL_GOLD_HI, RSW_COL_OUTLINE_IND, 1);
+        render_sw_rect_fill_clip(fb, rect, x + 12, y + 19, w - 24, 1, RSW_COL_STONE_MID);
+        render_sw_rect_fill_clip(fb, rect, x + 20, y + 19, w - 40, 1, RSW_COL_GOLD_DARK);
+    }
+}
+
+static void rsw_buf_append_str(char *dst, uint32_t cap, uint32_t *pos, const char *src) {
+    uint32_t i = 0U;
+    if (dst == NULL || pos == NULL || src == NULL) {
+        return;
+    }
+    while (src[i] != '\0' && (*pos + 1U) < cap) {
+        dst[*pos] = src[i];
+        (*pos)++;
+        i++;
+    }
+    if (cap > 0U) {
+        dst[*pos] = '\0';
+    }
+}
+
+static void rsw_buf_append_u16(char *dst, uint32_t cap, uint32_t *pos, uint16_t val) {
+    char num[8];
+    rsw_u16_to_dec(val, num);
+    rsw_buf_append_str(dst, cap, pos, num);
+}
+
+static uint8_t rsw_popcount_u8(uint8_t mask, uint8_t bits) {
+    uint8_t count = 0U;
+    uint8_t b;
+    for (b = 0U; b < bits; b++) {
+        if ((mask & (uint8_t)(1U << b)) != 0U) {
+            count++;
+        }
+    }
+    return count;
+}
+
+static void rsw_draw_gem_badge(uint16_t *fb, const ViewportRect *rect, int32_t x, int32_t y, uint16_t gems) {
+    char gbuf[16];
+    uint32_t gp = 0U;
+    rsw_buf_append_u16(gbuf, (uint32_t)sizeof(gbuf), &gp, gems);
+    rsw_buf_append_str(gbuf, (uint32_t)sizeof(gbuf), &gp, "G");
+    render_sw_rect_fill_clip(fb, rect, x, y + 1, 5, 5, RSW_COL_OUTLINE_IND);
+    render_sw_rect_fill_clip(fb, rect, x + 1, y + 2, 3, 3, RSW_COL_EMERALD);
+    render_sw_pixel_clip(fb, rect, x + 1, y + 2, RSW_COL_WHITE);
+    render_sw_draw_text_5x7(fb, rect, x + 7, y, gbuf, RSW_COL_GOLD_HI, RSW_COL_OUTLINE_IND);
+}
+
 static void rsw_render_fishing_overlay(uint16_t *fb, const EngineContext *ctx, uint32_t frame_count) {
     static const ViewportRect full = { 0, 0, RENDER_SW_WIDTH, RENDER_SW_HEIGHT };
-    bool bite = (ctx->fish_state == 2U);
-    const char *msg = bite ? "! BITE ! PRESS A" : "FISHING... WAIT";
-    uint16_t col = bite ? (((frame_count >> 2) & 1U) ? RSW_COL_GOLD_HI : RSW_COL_WHITE) : RSW_RGB(142, 212, 244);
 
-    render_sw_rect_fill_clip(fb, &full, 76, 178, 168, 36, RSW_COL_TEXT_BG);
-    render_sw_rect_border_clip(fb, &full, 76, 178, 168, 36, bite ? RSW_COL_GOLD_HI : RSW_COL_STONE_LIGHT);
-    render_sw_draw_text_5x7(fb, &full, 96, 191, msg, col, RSW_COL_OUTLINE_IND);
+    if (ctx->fish_state == 5U) {
+        static const char *const k_fish_names[4] = { "MINNOW", "PERCH", "CARP", "RELIC KOI" };
+        static const uint16_t k_fish_cols[4] = {
+            RSW_RGB(168, 224, 232),
+            RSW_RGB(92, 184, 248),
+            RSW_RGB(252, 198, 68),
+            RSW_RGB(252, 118, 128)
+        };
+        static const uint16_t k_max_timers[4] = { 600U, 600U, 540U, 480U };
+        uint8_t rar = (ctx->fish_rarity < 4U) ? ctx->fish_rarity : 0U;
+        uint8_t taps = ctx->fish_taps;
+        uint8_t goal = (ctx->fish_taps_goal > 0U) ? ctx->fish_taps_goal : 5U;
+        uint16_t max_t = k_max_timers[rar];
+        uint16_t cur_t = (ctx->fish_timer > max_t) ? max_t : ctx->fish_timer;
+        int32_t bar_x = 92;
+        int32_t bar_w = 132;
+        int32_t fill_taps;
+        int32_t fill_time;
+        bool flash = ((frame_count >> 2) & 1U) != 0U;
+        bool low_time = (cur_t < (max_t / 4U));
+        uint16_t tap_col;
+        uint16_t time_col;
+        char ratio_buf[16];
+        uint32_t rp = 0U;
+        int32_t px = 52;
+        int32_t py = 166;
+        int32_t pw = 216;
+        int32_t ph = 60;
+
+        if (taps > goal) {
+            taps = goal;
+        }
+        fill_taps = (int32_t)(((uint32_t)taps * (uint32_t)bar_w) / (uint32_t)goal);
+        fill_time = (int32_t)(((uint32_t)cur_t * (uint32_t)bar_w) / (uint32_t)max_t);
+
+        tap_col = (fill_taps >= (bar_w * 3) / 4) ? RSW_COL_GOLD_HI : RSW_COL_EMERALD;
+        time_col = low_time ? (flash ? RSW_COL_HEART_HI : RSW_COL_RUBY) :
+                   (cur_t < (max_t / 2U)) ? RSW_COL_GOLD_MID : RSW_RGB(88, 198, 224);
+
+        rsw_rect_blend_clip(fb, &full, px + 2, py + 2, pw, ph, RSW_COL_OUTLINE_IND, 130U);
+        render_sw_rect_fill_clip(fb, &full, px, py, pw, ph, RSW_COL_TEXT_BG);
+        render_sw_rect_border_clip(fb, &full, px, py, pw, ph, RSW_COL_OUTLINE_IND);
+        render_sw_rect_border_clip(fb, &full, px + 1, py + 1, pw - 2, ph - 2,
+                                   (flash && low_time) ? RSW_COL_HEART_HI : RSW_COL_GOLD_MID);
+
+        /* Top row: rarity fish icon + name + bold flashing TAP A! */
+        render_sw_rect_fill_clip(fb, &full, px + 10, py + 10, 6, 4, k_fish_cols[rar]);
+        render_sw_rect_fill_clip(fb, &full, px + 8, py + 10, 2, 1, k_fish_cols[rar]);
+        render_sw_rect_fill_clip(fb, &full, px + 8, py + 13, 2, 1, k_fish_cols[rar]);
+        render_sw_pixel_clip(fb, &full, px + 14, py + 11, RSW_COL_OUTLINE_IND);
+        render_sw_draw_text_5x7(fb, &full, px + 20, py + 8, k_fish_names[rar], k_fish_cols[rar], RSW_COL_OUTLINE_IND);
+
+        if (flash) {
+            render_sw_rect_fill_clip(fb, &full, px + pw - 62, py + 6, 54, 12, RSW_RGB(148, 36, 42));
+            render_sw_rect_border_clip(fb, &full, px + pw - 62, py + 6, 54, 12, RSW_COL_GOLD_HI);
+        }
+        render_sw_draw_text_5x7(fb, &full, px + pw - 54, py + 8, "TAP A!",
+                                flash ? RSW_COL_GOLD_HI : RSW_COL_WHITE, RSW_COL_OUTLINE_IND);
+
+        /* Middle row: Tap progress bar (fish_taps / fish_taps_goal) */
+        render_sw_draw_text_5x7(fb, &full, px + 10, py + 26, "PULL", RSW_COL_WHITE, RSW_COL_OUTLINE_IND);
+        render_sw_rect_fill_clip(fb, &full, bar_x, py + 25, bar_w, 10, RSW_RGB(28, 26, 38));
+        if (fill_taps > 0) {
+            render_sw_rect_fill_clip(fb, &full, bar_x + 1, py + 26,
+                                     (fill_taps > 2) ? (fill_taps - 2) : 1, 8, tap_col);
+            render_sw_rect_fill_clip(fb, &full, bar_x + 1, py + 26,
+                                     (fill_taps > 2) ? (fill_taps - 2) : 1, 2, RSW_COL_WHITE);
+        }
+        render_sw_rect_border_clip(fb, &full, bar_x, py + 25, bar_w, 10, RSW_COL_STONE_LIGHT);
+
+        rsw_buf_append_u16(ratio_buf, (uint32_t)sizeof(ratio_buf), &rp, (uint16_t)taps);
+        rsw_buf_append_str(ratio_buf, (uint32_t)sizeof(ratio_buf), &rp, "/");
+        rsw_buf_append_u16(ratio_buf, (uint32_t)sizeof(ratio_buf), &rp, (uint16_t)goal);
+        render_sw_draw_text_5x7(fb, &full, bar_x + bar_w + 5, py + 26, ratio_buf, RSW_COL_GOLD_HI, RSW_COL_OUTLINE_IND);
+
+        /* Bottom row: Countdown bar (fish_timer) */
+        render_sw_draw_text_5x7(fb, &full, px + 10, py + 43, "TIME", RSW_COL_STONE_LIGHT, RSW_COL_OUTLINE_IND);
+        render_sw_rect_fill_clip(fb, &full, bar_x, py + 43, bar_w, 8, RSW_RGB(28, 26, 38));
+        if (fill_time > 0) {
+            render_sw_rect_fill_clip(fb, &full, bar_x + 1, py + 44,
+                                     (fill_time > 2) ? (fill_time - 2) : 1, 6, time_col);
+            render_sw_rect_fill_clip(fb, &full, bar_x + 1, py + 44,
+                                     (fill_time > 2) ? (fill_time - 2) : 1, 1, RSW_COL_WHITE);
+        }
+        render_sw_rect_border_clip(fb, &full, bar_x, py + 43, bar_w, 8, RSW_COL_STONE_MID);
+        {
+            char sec_buf[12];
+            uint32_t sp = 0U;
+            uint16_t secs = (uint16_t)((cur_t + 59U) / 60U);
+            rsw_buf_append_u16(sec_buf, (uint32_t)sizeof(sec_buf), &sp, secs);
+            rsw_buf_append_str(sec_buf, (uint32_t)sizeof(sec_buf), &sp, "S");
+            render_sw_draw_text_5x7(fb, &full, bar_x + bar_w + 5, py + 43, sec_buf,
+                                    low_time ? RSW_COL_HEART_HI : RSW_COL_WHITE, RSW_COL_OUTLINE_IND);
+        }
+        return;
+    }
+
+    {
+        bool bite = (ctx->fish_state == 2U);
+        const char *msg = bite ? "! BITE ! PRESS A" : "FISHING... WAIT";
+        uint16_t col = bite ? (((frame_count >> 2) & 1U) ? RSW_COL_GOLD_HI : RSW_COL_WHITE) : RSW_RGB(142, 212, 244);
+
+        render_sw_rect_fill_clip(fb, &full, 76, 178, 168, 36, RSW_COL_TEXT_BG);
+        render_sw_rect_border_clip(fb, &full, 76, 178, 168, 36, RSW_COL_OUTLINE_IND);
+        render_sw_rect_border_clip(fb, &full, 77, 179, 166, 34, bite ? RSW_COL_GOLD_HI : RSW_COL_STONE_LIGHT);
+        rsw_draw_text_centered(fb, &full, 160, 192, msg, col, RSW_COL_OUTLINE_IND, 1);
+    }
 }
 
 static void rsw_render_barrel_overlay(uint16_t *fb, const EngineContext *ctx) {
@@ -3431,6 +3638,1336 @@ static void rsw_render_barrel_overlay(uint16_t *fb, const EngineContext *ctx) {
         }
         render_sw_draw_text_5x7(fb, &full, 96, ty, items[i], sel ? RSW_COL_GOLD_HI : RSW_COL_WHITE, RSW_COL_TEXT_SHADOW);
     }
+}
+
+/* =========================================================================
+ * v13 Visible Village Restoration Landmarks (Pass 1.5, ROOM_ID_VILLAGE)
+ * ========================================================================= */
+
+/* Bit 0: Carved limestone octagonal Plaza Fountain (tx=30..33, ty=21..22) */
+static void rsw_draw_plaza_fountain_clip(
+    uint16_t *fb,
+    const ViewportRect *r,
+    int32_t vp_cx,
+    int32_t vp_cy,
+    int32_t cam_px_x,
+    int32_t cam_px_y,
+    uint32_t frame_count,
+    uint16_t tod_tint,
+    uint8_t tod_str
+) {
+    int32_t fx = vp_cx + (30 * RENDER_SW_TILE_PX - cam_px_x);
+    int32_t fy = vp_cy + (21 * RENDER_SW_TILE_PX - cam_px_y);
+    int32_t cx = fx + 32;
+    int32_t cy = fy + 16;
+    uint16_t outline = rsw_tint_pixel(RSW_COL_OUTLINE_IND, tod_tint, tod_str, 255U);
+    uint16_t st_hi   = rsw_tint_pixel(RSW_RGB(218, 208, 190), tod_tint, tod_str, 255U);
+    uint16_t st_mid  = rsw_tint_pixel(RSW_RGB(168, 158, 142), tod_tint, tod_str, 255U);
+    uint16_t st_sh   = rsw_tint_pixel(RSW_RGB(102, 94, 102), tod_tint, tod_str, 255U);
+    uint16_t w_deep  = rsw_tint_pixel(RSW_RGB(24, 108, 142), tod_tint, tod_str, 255U);
+    uint16_t w_mid   = rsw_tint_pixel(RSW_RGB(48, 162, 196), tod_tint, tod_str, 255U);
+    uint16_t w_hi    = rsw_tint_pixel(RSW_RGB(118, 224, 238), tod_tint, tod_str, 255U);
+    uint16_t gold_c  = rsw_tint_pixel(RSW_COL_GOLD_MID, tod_tint, tod_str, 255U);
+    int32_t rip_phase = (int32_t)((frame_count >> 2) % 14U);
+    int32_t rip_rx = 7 + rip_phase;
+    int32_t rip_ry = 3 + (rip_phase / 3);
+    int32_t rip2 = (int32_t)(((frame_count >> 2) + 7U) % 14U);
+    int32_t jet_f = (int32_t)((frame_count >> 1) & 3U);
+
+    if (fx + 70 < r->clip_x0 || fx - 6 > r->clip_x1 ||
+        fy + 38 < r->clip_y0 || fy - 14 > r->clip_y1) {
+        return;
+    }
+
+    /* Grounding cast shadow beneath octagonal base */
+    rsw_rect_blend_clip(fb, r, fx + 6, fy + 28, 52, 5, RSW_COL_OUTLINE_IND, 108U);
+    rsw_rect_blend_clip(fb, r, fx + 10, fy + 31, 44, 3, RSW_COL_OUTLINE_IND, 64U);
+
+    /* Outer octagonal limestone basin wall (64x30) */
+    render_sw_rect_fill_clip(fb, r, fx + 10, fy + 1, 44, 29, outline);
+    render_sw_rect_fill_clip(fb, r, fx + 5,  fy + 5, 54, 21, outline);
+    render_sw_rect_fill_clip(fb, r, fx + 1,  fy + 9, 62, 13, outline);
+
+    /* Beveled stone rim & shaded southern wall face */
+    render_sw_rect_fill_clip(fb, r, fx + 11, fy + 2, 42, 27, st_mid);
+    render_sw_rect_fill_clip(fb, r, fx + 6,  fy + 6, 52, 19, st_mid);
+    render_sw_rect_fill_clip(fb, r, fx + 2,  fy + 10, 60, 11, st_mid);
+    render_sw_rect_fill_clip(fb, r, fx + 11, fy + 2, 42, 2, st_hi);
+    render_sw_rect_fill_clip(fb, r, fx + 6,  fy + 6, 52, 2, st_hi);
+    render_sw_rect_fill_clip(fb, r, fx + 2,  fy + 10, 4, 9, st_hi);
+    render_sw_rect_fill_clip(fb, r, fx + 11, fy + 25, 42, 4, st_sh);
+    render_sw_rect_fill_clip(fb, r, fx + 6,  fy + 22, 52, 3, st_sh);
+    render_sw_rect_fill_clip(fb, r, fx + 2,  fy + 19, 60, 2, st_sh);
+
+    /* Gold crest medallion on southern basin apron */
+    render_sw_rect_fill_clip(fb, r, cx - 4, fy + 24, 8, 4, outline);
+    render_sw_rect_fill_clip(fb, r, cx - 3, fy + 25, 6, 2, gold_c);
+    render_sw_pixel_clip(fb, r, cx - 1, fy + 25, RSW_COL_GOLD_HI);
+
+    /* Recessed sparkling teal octagonal water pool */
+    render_sw_rect_fill_clip(fb, r, fx + 13, fy + 5, 38, 19, w_deep);
+    render_sw_rect_fill_clip(fb, r, fx + 8,  fy + 8, 48, 13, w_deep);
+    render_sw_rect_fill_clip(fb, r, fx + 5,  fy + 11, 54, 7, w_deep);
+
+    render_sw_rect_fill_clip(fb, r, fx + 13, fy + 7, 38, 16, w_mid);
+    render_sw_rect_fill_clip(fb, r, fx + 8,  fy + 10, 48, 10, w_mid);
+    render_sw_rect_fill_clip(fb, r, fx + 6,  fy + 12, 52, 5, w_mid);
+
+    /* Subtle shimmering water bands */
+    render_sw_rect_fill_clip(fb, r, fx + 14 + (jet_f * 2), fy + 8, 8, 1, w_hi);
+    render_sw_rect_fill_clip(fb, r, fx + 40 - (jet_f * 2), fy + 20, 7, 1, w_hi);
+
+    /* Animated concentric white ripples (pure integer diamond/ellipse rim) */
+    {
+        int32_t d;
+        for (d = -rip_rx; d <= rip_rx; d += 2) {
+            int32_t ad = (d < 0) ? -d : d;
+            int32_t oy = rip_ry - (ad * rip_ry) / (rip_rx + 1);
+            if (oy >= 0) {
+                render_sw_pixel_clip(fb, r, cx + d, cy - oy, RSW_COL_WHITE);
+                render_sw_pixel_clip(fb, r, cx + d, cy + oy, w_hi);
+            }
+        }
+        {
+            int32_t rx2 = 5 + rip2;
+            int32_t ry2 = 2 + (rip2 / 3);
+            for (d = -rx2; d <= rx2; d += 3) {
+                int32_t ad = (d < 0) ? -d : d;
+                int32_t oy = ry2 - (ad * ry2) / (rx2 + 1);
+                if (oy >= 0) {
+                    render_sw_pixel_clip(fb, r, cx + d, cy - oy, w_hi);
+                    render_sw_pixel_clip(fb, r, cx + d, cy + oy, RSW_COL_WHITE);
+                }
+            }
+        }
+    }
+
+    /* Central carved stone pedestal & tiered bowl */
+    render_sw_rect_fill_clip(fb, r, cx - 6, cy - 10, 12, 13, outline);
+    render_sw_rect_fill_clip(fb, r, cx - 5, cy - 9, 10, 11, st_mid);
+    render_sw_rect_fill_clip(fb, r, cx - 4, cy - 9, 3, 11, st_hi);
+    render_sw_rect_fill_clip(fb, r, cx + 2, cy - 9, 3, 11, st_sh);
+    /* Upper bowl spout */
+    render_sw_rect_fill_clip(fb, r, cx - 9, cy - 12, 18, 5, outline);
+    render_sw_rect_fill_clip(fb, r, cx - 8, cy - 11, 16, 3, st_hi);
+    render_sw_rect_fill_clip(fb, r, cx - 6, cy - 11, 12, 2, w_hi);
+    /* Finial */
+    render_sw_rect_fill_clip(fb, r, cx - 3, cy - 17, 6, 6, outline);
+    render_sw_rect_fill_clip(fb, r, cx - 2, cy - 16, 4, 4, st_hi);
+    render_sw_pixel_clip(fb, r, cx - 1, cy - 15, gold_c);
+
+    /* Animated sparkling teal & white arching water jets */
+    render_sw_rect_fill_clip(fb, r, cx - 1, cy - 22 - (jet_f & 1), 2, 6, w_hi);
+    render_sw_pixel_clip(fb, r, cx, cy - 23 - (jet_f & 1), RSW_COL_WHITE);
+    /* Left & right cascading arcs */
+    render_sw_pixel_clip(fb, r, cx - 4, cy - 20 + (jet_f & 1), RSW_COL_WHITE);
+    render_sw_pixel_clip(fb, r, cx - 7, cy - 18, w_hi);
+    render_sw_pixel_clip(fb, r, cx - 10, cy - 14 + (jet_f & 1), w_hi);
+    render_sw_pixel_clip(fb, r, cx - 12, cy - 9, RSW_COL_WHITE);
+    render_sw_pixel_clip(fb, r, cx - 13, cy - 3 + (jet_f & 1), w_hi);
+    render_sw_rect_fill_clip(fb, r, cx - 15, cy - 1, 3, 2, RSW_COL_WHITE);
+
+    render_sw_pixel_clip(fb, r, cx + 3, cy - 20 + (jet_f & 1), RSW_COL_WHITE);
+    render_sw_pixel_clip(fb, r, cx + 6, cy - 18, w_hi);
+    render_sw_pixel_clip(fb, r, cx + 9, cy - 14 + (jet_f & 1), w_hi);
+    render_sw_pixel_clip(fb, r, cx + 11, cy - 9, RSW_COL_WHITE);
+    render_sw_pixel_clip(fb, r, cx + 12, cy - 3 + (jet_f & 1), w_hi);
+    render_sw_rect_fill_clip(fb, r, cx + 12, cy - 1, 3, 2, RSW_COL_WHITE);
+
+    /* Subtle shimmering water spray around spout */
+    render_sw_pixel_clip(fb, r, cx - 5 + jet_f, cy - 21, RSW_COL_WHITE);
+    render_sw_pixel_clip(fb, r, cx + 4 - jet_f, cy - 21, RSW_COL_WHITE);
+}
+
+/* Bit 1: Warm golden hanging Bridge Lanterns with radial amber halos (tx=29..34, ty=31..35) */
+static void rsw_draw_bridge_lanterns_clip(
+    uint16_t *fb,
+    const ViewportRect *r,
+    int32_t vp_cx,
+    int32_t vp_cy,
+    int32_t cam_px_x,
+    int32_t cam_px_y,
+    uint32_t frame_count,
+    bool is_dusk_night,
+    uint16_t tod_tint,
+    uint8_t tod_str
+) {
+    static const int16_t k_lan_tx[6] = { 29, 34, 29, 34, 29, 34 };
+    static const int16_t k_lan_ty[6] = { 31, 31, 33, 33, 35, 35 };
+    uint16_t iron = rsw_tint_pixel(RSW_RGB(48, 44, 58), tod_tint, tod_str, 255U);
+    uint16_t iron_hi = rsw_tint_pixel(RSW_RGB(98, 92, 112), tod_tint, tod_str, 255U);
+    uint32_t li;
+
+    for (li = 0U; li < 6U; li++) {
+        bool east_side = ((li & 1U) != 0U);
+        int32_t sx = vp_cx + ((int32_t)k_lan_tx[li] * RENDER_SW_TILE_PX - cam_px_x);
+        int32_t sy = vp_cy + ((int32_t)k_lan_ty[li] * RENDER_SW_TILE_PX - cam_px_y);
+        int32_t post_x = east_side ? (sx + 4) : (sx + 10);
+        int32_t lx = east_side ? (post_x - 3) : (post_x + 3);
+        int32_t ly = sy - 7;
+        int32_t flick = (int32_t)(((frame_count >> 2) + li * 3U) & 3U);
+        int32_t rad = is_dusk_night ? (28 + flick) : (20 + (flick & 1));
+        uint8_t alpha = is_dusk_night ? 90U : 44U;
+
+        if (sx + 36 < r->clip_x0 || sx - 20 > r->clip_x1 ||
+            sy + 36 < r->clip_y0 || sy - 36 > r->clip_y1) {
+            continue;
+        }
+
+        /* Circular warm amber radial halo */
+        rsw_draw_circular_glow_clip(fb, r, lx + 1, ly + 4, rad,
+                                    RSW_RGB(252, 218, 108),
+                                    RSW_RGB(224, 128, 36),
+                                    alpha);
+
+        /* Ground shadow & carved stone post footing */
+        rsw_rect_blend_clip(fb, r, post_x - 3, sy + 11, 8, 3, RSW_COL_OUTLINE_IND, 100U);
+        render_sw_rect_fill_clip(fb, r, post_x - 1, sy + 8, 4, 4, RSW_COL_STONE_MID);
+        /* Wrought-iron upright post & curved hanging arm */
+        render_sw_rect_fill_clip(fb, r, post_x, sy - 11, 2, 20, iron);
+        render_sw_pixel_clip(fb, r, post_x, sy - 9, iron_hi);
+        if (east_side) {
+            render_sw_rect_fill_clip(fb, r, lx, sy - 11, 5, 2, iron);
+            render_sw_pixel_clip(fb, r, lx + 1, sy - 9, iron);
+        } else {
+            render_sw_rect_fill_clip(fb, r, post_x, sy - 11, 5, 2, iron);
+            render_sw_pixel_clip(fb, r, lx, sy - 9, iron);
+        }
+        /* Hanging golden lantern cage & flickering bright flame core */
+        render_sw_rect_fill_clip(fb, r, lx - 2, ly - 1, 6, 8, RSW_COL_OUTLINE_UMB);
+        render_sw_rect_fill_clip(fb, r, lx - 2, ly - 1, 6, 1, RSW_COL_GOLD_MID);
+        render_sw_rect_fill_clip(fb, r, lx - 1, ly, 4, 6, RSW_RGB(246, 178, 56));
+        render_sw_rect_fill_clip(fb, r, lx, ly + 1 + (flick & 1), 2, 3, RSW_COL_GOLD_HI);
+        render_sw_pixel_clip(fb, r, lx, ly + 1, RSW_COL_WHITE);
+        render_sw_rect_fill_clip(fb, r, lx - 2, ly + 6, 6, 1, iron);
+    }
+}
+
+/* Bit 2: Richer dual crimson/gold market canopies & ruby/amber/emerald crates */
+static void rsw_draw_rich_market_stall_clip(
+    uint16_t *fb,
+    const ViewportRect *r,
+    int32_t sx,
+    int32_t sy,
+    uint8_t variant,
+    uint32_t frame_count,
+    uint16_t tod_tint,
+    uint8_t tod_str
+) {
+    uint16_t outline = rsw_tint_pixel(RSW_COL_OUTLINE_UMB, tod_tint, tod_str, 255U);
+    uint16_t wood0   = rsw_tint_pixel(RSW_RGB(108, 66, 38), tod_tint, tod_str, 255U);
+    uint16_t wood1   = rsw_tint_pixel(RSW_RGB(158, 106, 60), tod_tint, tod_str, 255U);
+    uint16_t crim0   = rsw_tint_pixel(RSW_RGB(154, 28, 38), tod_tint, tod_str, 255U);
+    uint16_t crim1   = rsw_tint_pixel(RSW_RGB(204, 46, 52), tod_tint, tod_str, 255U);
+    uint16_t gold0   = rsw_tint_pixel(RSW_RGB(212, 162, 46), tod_tint, tod_str, 255U);
+    uint16_t gold1   = rsw_tint_pixel(RSW_RGB(252, 224, 112), tod_tint, tod_str, 255U);
+    int32_t i;
+    int32_t sway = (int32_t)((frame_count >> 4) & 1U);
+
+    if (sx + 36 < r->clip_x0 || sx - 4 > r->clip_x1 ||
+        sy + 24 < r->clip_y0 || sy - 16 > r->clip_y1) {
+        return;
+    }
+
+    /* Ground shadow */
+    rsw_rect_blend_clip(fb, r, sx - 1, sy + 12, 34, 5, RSW_COL_OUTLINE_IND, 96U);
+
+    /* Sturdy timber corner posts */
+    render_sw_rect_fill_clip(fb, r, sx + 1, sy - 6, 3, 19, outline);
+    render_sw_rect_fill_clip(fb, r, sx + 2, sy - 5, 1, 17, wood1);
+    render_sw_rect_fill_clip(fb, r, sx + 28, sy - 6, 3, 19, outline);
+    render_sw_rect_fill_clip(fb, r, sx + 29, sy - 5, 1, 17, wood1);
+
+    /* Counter ledge & neat ruby/amber/emerald produce crates */
+    render_sw_rect_fill_clip(fb, r, sx + 2, sy + 5, 28, 8, outline);
+    render_sw_rect_fill_clip(fb, r, sx + 3, sy + 6, 26, 6, wood0);
+    render_sw_rect_fill_clip(fb, r, sx + 3, sy + 6, 26, 1, wood1);
+
+    /* Crate 1: Ruby */
+    render_sw_rect_fill_clip(fb, r, sx + 4, sy + 1, 8, 6, outline);
+    render_sw_rect_fill_clip(fb, r, sx + 5, sy + 3, 6, 3, wood1);
+    render_sw_rect_fill_clip(fb, r, sx + 5, sy + 1, 3, 2, RSW_COL_RUBY);
+    render_sw_rect_fill_clip(fb, r, sx + 8, sy + 1, 3, 2, RSW_RGB(238, 92, 82));
+    render_sw_pixel_clip(fb, r, sx + 6, sy + 1, RSW_COL_WHITE);
+
+    /* Crate 2: Amber */
+    render_sw_rect_fill_clip(fb, r, sx + 12, sy + 1, 8, 6, outline);
+    render_sw_rect_fill_clip(fb, r, sx + 13, sy + 3, 6, 3, wood1);
+    render_sw_rect_fill_clip(fb, r, sx + 13, sy + 1, 3, 2, RSW_RGB(242, 168, 42));
+    render_sw_rect_fill_clip(fb, r, sx + 16, sy + 1, 3, 2, RSW_COL_GOLD_HI);
+    render_sw_pixel_clip(fb, r, sx + 14, sy + 1, RSW_COL_WHITE);
+
+    /* Crate 3: Emerald */
+    render_sw_rect_fill_clip(fb, r, sx + 20, sy + 1, 8, 6, outline);
+    render_sw_rect_fill_clip(fb, r, sx + 21, sy + 3, 6, 3, wood1);
+    render_sw_rect_fill_clip(fb, r, sx + 21, sy + 1, 3, 2, RSW_COL_EMERALD);
+    render_sw_rect_fill_clip(fb, r, sx + 24, sy + 1, 3, 2, RSW_RGB(118, 224, 128));
+    render_sw_pixel_clip(fb, r, sx + 22, sy + 1, RSW_COL_WHITE);
+
+    /* Rich crimson-and-gold striped pitched awning canopy */
+    render_sw_rect_fill_clip(fb, r, sx - 1, sy - 12, 34, 10, outline);
+    for (i = 0; i < 8; i++) {
+        bool is_gold = (((i + (int32_t)variant) & 1) != 0);
+        uint16_t top_c = is_gold ? gold1 : crim1;
+        uint16_t mid_c = is_gold ? gold0 : crim0;
+        render_sw_rect_fill_clip(fb, r, sx + i * 4, sy - 11, 4, 2, top_c);
+        render_sw_rect_fill_clip(fb, r, sx + i * 4, sy - 9, 4, 5, mid_c);
+        /* Scalloped bottom fringe */
+        render_sw_rect_fill_clip(fb, r, sx + i * 4 + 1, sy - 4, 2, 2, top_c);
+    }
+    /* Brass pole finials */
+    render_sw_rect_fill_clip(fb, r, sx + 1, sy - 14, 3, 2, gold1);
+    render_sw_rect_fill_clip(fb, r, sx + 28, sy - 14, 3, 2, gold1);
+    /* Tiny swaying golden stall lamp */
+    render_sw_rect_fill_clip(fb, r, sx + 15 + sway, sy - 2, 2, 3, RSW_COL_GOLD_HI);
+}
+
+static void rsw_draw_market_basket_clip(
+    uint16_t *fb,
+    const ViewportRect *rect,
+    int32_t sx,
+    int32_t sy,
+    uint8_t variant,
+    uint16_t tint_565,
+    uint8_t tint_str,
+    uint8_t lum
+);
+
+static void rsw_draw_market_upgrade_clip(
+    uint16_t *fb,
+    const ViewportRect *r,
+    int32_t vp_cx,
+    int32_t vp_cy,
+    int32_t cam_px_x,
+    int32_t cam_px_y,
+    uint32_t frame_count,
+    uint16_t tod_tint,
+    uint8_t tod_str
+) {
+    /* Canopy A beside Plaza Wagon (V at tx=26, ty=25) */
+    rsw_draw_rich_market_stall_clip(
+        fb, r,
+        vp_cx + (27 * RENDER_SW_TILE_PX - cam_px_x),
+        vp_cy + (25 * RENDER_SW_TILE_PX - cam_px_y),
+        0U, frame_count, tod_tint, tod_str
+    );
+    /* Canopy B beside Soup Cauldron (Q at tx=36, ty=25) */
+    rsw_draw_rich_market_stall_clip(
+        fb, r,
+        vp_cx + (34 * RENDER_SW_TILE_PX - cam_px_x),
+        vp_cy + (25 * RENDER_SW_TILE_PX - cam_px_y),
+        1U, frame_count, tod_tint, tod_str
+    );
+    /* Extra neat produce baskets framing the upgraded market walkway */
+    rsw_draw_market_basket_clip(
+        fb, r,
+        vp_cx + (27 * RENDER_SW_TILE_PX - cam_px_x),
+        vp_cy + (26 * RENDER_SW_TILE_PX - cam_px_y),
+        0U, tod_tint, tod_str, 255U
+    );
+    rsw_draw_market_basket_clip(
+        fb, r,
+        vp_cx + (35 * RENDER_SW_TILE_PX - cam_px_x),
+        vp_cy + (26 * RENDER_SW_TILE_PX - cam_px_y),
+        2U, tod_tint, tod_str, 255U
+    );
+}
+
+/* Bit 3: Swaying crimson-and-gold pennant banners flanking plaza & gym north pillars */
+static void rsw_draw_swaying_banner_clip(
+    uint16_t *fb,
+    const ViewportRect *r,
+    int32_t foot_sx,
+    int32_t foot_sy,
+    uint32_t frame_count,
+    uint32_t phase_off,
+    uint16_t tod_tint,
+    uint8_t tod_str
+) {
+    uint16_t outline = rsw_tint_pixel(RSW_COL_OUTLINE_IND, tod_tint, tod_str, 255U);
+    uint16_t crim0   = rsw_tint_pixel(RSW_RGB(148, 28, 38), tod_tint, tod_str, 255U);
+    uint16_t crim1   = rsw_tint_pixel(RSW_RGB(204, 48, 52), tod_tint, tod_str, 255U);
+    uint16_t gold0   = rsw_tint_pixel(RSW_COL_GOLD_MID, tod_tint, tod_str, 255U);
+    uint16_t gold1   = rsw_tint_pixel(RSW_COL_GOLD_HI, tod_tint, tod_str, 255U);
+    uint32_t sp = ((frame_count >> 4) + phase_off) & 3U;
+    int32_t sway_mid = (sp == 1U) ? 1 : (sp == 3U) ? -1 : 0;
+    int32_t sway_tip = (sp == 1U) ? 2 : (sp == 2U) ? 1 : (sp == 3U) ? -1 : 0;
+
+    if (foot_sx + 16 < r->clip_x0 || foot_sx - 16 > r->clip_x1 ||
+        foot_sy + 8 < r->clip_y0 || foot_sy - 34 > r->clip_y1) {
+        return;
+    }
+
+    rsw_rect_blend_clip(fb, r, foot_sx - 4, foot_sy - 1, 9, 3, RSW_COL_OUTLINE_IND, 100U);
+    /* Stone plinth & tall timber/brass pole */
+    render_sw_rect_fill_clip(fb, r, foot_sx - 3, foot_sy - 3, 7, 4, RSW_COL_STONE_MID);
+    render_sw_rect_fill_clip(fb, r, foot_sx - 1, foot_sy - 28, 3, 26, outline);
+    render_sw_rect_fill_clip(fb, r, foot_sx, foot_sy - 27, 1, 24, RSW_RGB(168, 122, 68));
+    /* Gilded spearhead finial & crossbar */
+    render_sw_rect_fill_clip(fb, r, foot_sx - 1, foot_sy - 31, 3, 4, gold1);
+    render_sw_pixel_clip(fb, r, foot_sx, foot_sy - 32, RSW_COL_WHITE);
+    render_sw_rect_fill_clip(fb, r, foot_sx - 6, foot_sy - 26, 13, 2, gold0);
+    render_sw_pixel_clip(fb, r, foot_sx - 6, foot_sy - 26, gold1);
+    render_sw_pixel_clip(fb, r, foot_sx + 6, foot_sy - 26, gold1);
+
+    /* Swaying crimson & gold swallowtail pennant cloth */
+    render_sw_rect_fill_clip(fb, r, foot_sx - 5, foot_sy - 24, 11, 7, outline);
+    render_sw_rect_fill_clip(fb, r, foot_sx - 4, foot_sy - 24, 9, 6, crim1);
+    render_sw_rect_fill_clip(fb, r, foot_sx - 4, foot_sy - 24, 9, 1, gold1);
+    render_sw_rect_fill_clip(fb, r, foot_sx - 4 + sway_mid, foot_sy - 18, 9, 6, outline);
+    render_sw_rect_fill_clip(fb, r, foot_sx - 3 + sway_mid, foot_sy - 18, 7, 5, crim0);
+    render_sw_rect_fill_clip(fb, r, foot_sx - 1 + sway_mid, foot_sy - 21, 3, 5, gold1);
+    /* Split swallowtail tip */
+    render_sw_rect_fill_clip(fb, r, foot_sx - 3 + sway_tip, foot_sy - 13, 2, 4, crim0);
+    render_sw_rect_fill_clip(fb, r, foot_sx + 2 + sway_tip, foot_sy - 13, 2, 4, crim0);
+    render_sw_pixel_clip(fb, r, foot_sx - 3 + sway_tip, foot_sy - 10, gold0);
+    render_sw_pixel_clip(fb, r, foot_sx + 3 + sway_tip, foot_sy - 10, gold0);
+}
+
+static void rsw_draw_gym_banners_clip(
+    uint16_t *fb,
+    const ViewportRect *r,
+    int32_t vp_cx,
+    int32_t vp_cy,
+    int32_t cam_px_x,
+    int32_t cam_px_y,
+    uint32_t frame_count,
+    uint16_t tod_tint,
+    uint8_t tod_str
+) {
+    static const int16_t k_ban_tx[4] = { 29, 34, 47, 53 };
+    static const int16_t k_ban_ty[4] = { 18, 18, 22, 22 };
+    uint32_t bi;
+    for (bi = 0U; bi < 4U; bi++) {
+        rsw_draw_swaying_banner_clip(
+            fb, r,
+            vp_cx + ((int32_t)k_ban_tx[bi] * RENDER_SW_TILE_PX + 8 - cam_px_x),
+            vp_cy + ((int32_t)k_ban_ty[bi] * RENDER_SW_TILE_PX + 14 - cam_px_y),
+            frame_count, bi, tod_tint, tod_str
+        );
+    }
+}
+
+/* Bit 4: Gleaming golden Relic Crown Monument on plaza north center (tx=31, ty=20) */
+static void rsw_draw_relic_crown_monument_clip(
+    uint16_t *fb,
+    const ViewportRect *r,
+    int32_t vp_cx,
+    int32_t vp_cy,
+    int32_t cam_px_x,
+    int32_t cam_px_y,
+    uint32_t frame_count,
+    uint16_t tod_tint,
+    uint8_t tod_str
+) {
+    int32_t mx = vp_cx + (31 * RENDER_SW_TILE_PX + 8 - cam_px_x);
+    int32_t my = vp_cy + (20 * RENDER_SW_TILE_PX + 14 - cam_px_y);
+    uint16_t outline = rsw_tint_pixel(RSW_COL_OUTLINE_IND, tod_tint, tod_str, 255U);
+    uint16_t st_hi   = rsw_tint_pixel(RSW_RGB(224, 214, 196), tod_tint, tod_str, 255U);
+    uint16_t st_mid  = rsw_tint_pixel(RSW_RGB(168, 158, 146), tod_tint, tod_str, 255U);
+    uint16_t st_sh   = rsw_tint_pixel(RSW_RGB(98, 90, 104), tod_tint, tod_str, 255U);
+    uint32_t twinkle = (frame_count >> 3) & 7U;
+
+    if (mx + 28 < r->clip_x0 || mx - 28 > r->clip_x1 ||
+        my + 12 < r->clip_y0 || my - 38 > r->clip_y1) {
+        return;
+    }
+
+    /* Radiant subtle golden aura behind the relic crown */
+    rsw_draw_circular_glow_clip(fb, r, mx, my - 20, 22,
+                                RSW_COL_GOLD_HI, RSW_COL_GOLD_MID, 54U);
+    /* Grounding shadow */
+    rsw_rect_blend_clip(fb, r, mx - 11, my - 2, 22, 4, RSW_COL_OUTLINE_IND, 112U);
+
+    /* Stepped carved limestone pedestal */
+    render_sw_rect_fill_clip(fb, r, mx - 10, my - 6, 20, 6, outline);
+    render_sw_rect_fill_clip(fb, r, mx - 9, my - 5, 18, 4, st_mid);
+    render_sw_rect_fill_clip(fb, r, mx - 9, my - 5, 18, 1, st_hi);
+
+    render_sw_rect_fill_clip(fb, r, mx - 7, my - 17, 14, 12, outline);
+    render_sw_rect_fill_clip(fb, r, mx - 6, my - 16, 12, 10, st_mid);
+    render_sw_rect_fill_clip(fb, r, mx - 5, my - 16, 3, 10, st_hi);
+    render_sw_rect_fill_clip(fb, r, mx + 3, my - 16, 3, 10, st_sh);
+    /* Gold filigree waist band & inset sapphire */
+    render_sw_rect_fill_clip(fb, r, mx - 6, my - 11, 12, 2, RSW_COL_GOLD_MID);
+    render_sw_rect_fill_clip(fb, r, mx - 1, my - 12, 2, 4, RSW_COL_SAPPHIRE);
+
+    /* Royal crimson velvet cushion */
+    render_sw_rect_fill_clip(fb, r, mx - 6, my - 20, 12, 4, outline);
+    render_sw_rect_fill_clip(fb, r, mx - 5, my - 19, 10, 2, RSW_RGB(178, 36, 48));
+
+    /* Gleaming golden Relic Crown (3 spires + jewel inlays) */
+    render_sw_rect_fill_clip(fb, r, mx - 6, my - 25, 12, 6, outline);
+    render_sw_rect_fill_clip(fb, r, mx - 5, my - 23, 10, 3, RSW_COL_GOLD_MID);
+    render_sw_rect_fill_clip(fb, r, mx - 5, my - 21, 10, 1, RSW_COL_GOLD_DARK);
+    /* 3 Crown spires */
+    render_sw_rect_fill_clip(fb, r, mx - 5, my - 27, 2, 4, RSW_COL_GOLD_HI);
+    render_sw_rect_fill_clip(fb, r, mx - 1, my - 29, 2, 6, RSW_COL_GOLD_HI);
+    render_sw_rect_fill_clip(fb, r, mx + 3, my - 27, 2, 4, RSW_COL_GOLD_HI);
+    render_sw_pixel_clip(fb, r, mx - 1, my - 29, RSW_COL_WHITE);
+    /* Crown jewels */
+    render_sw_pixel_clip(fb, r, mx, my - 22, RSW_COL_RUBY);
+    render_sw_pixel_clip(fb, r, mx - 3, my - 22, RSW_COL_EMERALD);
+    render_sw_pixel_clip(fb, r, mx + 3, my - 22, RSW_COL_SAPPHIRE);
+
+    /* Animated twinkling specular cross-sparkles */
+    if (twinkle < 3U) {
+        int32_t sx = mx - 7;
+        int32_t sy = my - 28;
+        render_sw_pixel_clip(fb, r, sx, sy, RSW_COL_WHITE);
+        render_sw_pixel_clip(fb, r, sx - 1, sy, RSW_COL_GOLD_HI);
+        render_sw_pixel_clip(fb, r, sx + 1, sy, RSW_COL_GOLD_HI);
+        render_sw_pixel_clip(fb, r, sx, sy - 1, RSW_COL_GOLD_HI);
+        render_sw_pixel_clip(fb, r, sx, sy + 1, RSW_COL_GOLD_HI);
+    } else if (twinkle >= 4U && twinkle < 7U) {
+        int32_t sx = mx + 7;
+        int32_t sy = my - 25;
+        render_sw_pixel_clip(fb, r, sx, sy, RSW_COL_WHITE);
+        render_sw_pixel_clip(fb, r, sx - 1, sy, RSW_COL_GOLD_HI);
+        render_sw_pixel_clip(fb, r, sx + 1, sy, RSW_COL_GOLD_HI);
+        render_sw_pixel_clip(fb, r, sx, sy - 1, RSW_COL_GOLD_HI);
+        render_sw_pixel_clip(fb, r, sx, sy + 1, RSW_COL_GOLD_HI);
+    }
+}
+
+/* =========================================================================
+ * v13 Visible Player Home Upgrades (ROOM_ID_HOME)
+ * ========================================================================= */
+
+static void rsw_home_wall_tint(uint8_t wall_style, uint16_t *out_tint, uint8_t *out_str) {
+    switch (wall_style & 3U) {
+    case 1U: /* Cream Plaster */
+        *out_tint = RSW_RGB(244, 232, 206);
+        *out_str  = 96U;
+        break;
+    case 2U: /* Azure */
+        *out_tint = RSW_RGB(108, 158, 218);
+        *out_str  = 96U;
+        break;
+    case 3U: /* Sunstone */
+        *out_tint = RSW_RGB(238, 178, 96);
+        *out_str  = 96U;
+        break;
+    default: /* Timber */
+        *out_tint = RSW_COL_VOID;
+        *out_str  = 0U;
+        break;
+    }
+}
+
+static void rsw_home_lantern_colors(uint8_t lantern_col, uint16_t *out_inner, uint16_t *out_outer) {
+    switch (lantern_col & 3U) {
+    case 1U: /* Gold */
+        *out_inner = RSW_RGB(252, 240, 128);
+        *out_outer = RSW_RGB(224, 172, 42);
+        break;
+    case 2U: /* Rose */
+        *out_inner = RSW_RGB(252, 168, 198);
+        *out_outer = RSW_RGB(212, 68, 118);
+        break;
+    case 3U: /* Jade */
+        *out_inner = RSW_RGB(148, 248, 196);
+        *out_outer = RSW_RGB(42, 168, 118);
+        break;
+    default: /* Amber */
+        *out_inner = RSW_RGB(252, 194, 82);
+        *out_outer = RSW_RGB(224, 96, 30);
+        break;
+    }
+}
+
+static void rsw_draw_home_rug_clip(
+    uint16_t *fb,
+    const ViewportRect *r,
+    int32_t vp_cx,
+    int32_t vp_cy,
+    int32_t cam_px_x,
+    int32_t cam_px_y,
+    uint8_t rug_style
+) {
+    /* Open central floor inside ROOM_ID_HOME (16x12): tx=5..10, ty=4..6 */
+    int32_t rx = vp_cx + (5 * RENDER_SW_TILE_PX - cam_px_x);
+    int32_t ry = vp_cy + (4 * RENDER_SW_TILE_PX - cam_px_y);
+    int32_t rw = 6 * RENDER_SW_TILE_PX; /* 96 */
+    int32_t rh = 3 * RENDER_SW_TILE_PX; /* 48 */
+    int32_t rcx = rx + (rw / 2);
+    int32_t rcy = ry + (rh / 2);
+    uint16_t base_c, inner_c, border_c, trim_c, tassel_c;
+    int32_t ty_i;
+
+    switch (rug_style & 3U) {
+    case 1U: /* Crimson */
+        base_c   = RSW_RGB(146, 34, 44);
+        inner_c  = RSW_RGB(186, 54, 58);
+        border_c = RSW_RGB(224, 176, 68);
+        trim_c   = RSW_RGB(246, 224, 152);
+        tassel_c = RSW_RGB(238, 224, 188);
+        break;
+    case 2U: /* Royal Blue */
+        base_c   = RSW_RGB(34, 62, 134);
+        inner_c  = RSW_RGB(56, 102, 188);
+        border_c = RSW_RGB(214, 184, 96);
+        trim_c   = RSW_RGB(224, 232, 248);
+        tassel_c = RSW_RGB(228, 224, 212);
+        break;
+    case 3U: /* Emerald Gold */
+        base_c   = RSW_RGB(28, 98, 68);
+        inner_c  = RSW_RGB(48, 146, 98);
+        border_c = RSW_COL_GOLD_MID;
+        trim_c   = RSW_COL_GOLD_HI;
+        tassel_c = RSW_COL_GOLD_HI;
+        break;
+    default: /* Plain woven linen */
+        base_c   = RSW_RGB(154, 132, 102);
+        inner_c  = RSW_RGB(182, 162, 128);
+        border_c = RSW_RGB(116, 94, 68);
+        trim_c   = RSW_RGB(204, 186, 152);
+        tassel_c = RSW_RGB(216, 202, 172);
+        break;
+    }
+
+    if (rx + rw + 6 < r->clip_x0 || rx - 6 > r->clip_x1 ||
+        ry + rh + 4 < r->clip_y0 || ry - 4 > r->clip_y1) {
+        return;
+    }
+
+    /* Subtle grounding rim shadow */
+    rsw_rect_blend_clip(fb, r, rx + 1, ry + rh, rw, 2, RSW_COL_OUTLINE_UMB, 80U);
+
+    /* Woven tassel fringes along left and right edges */
+    for (ty_i = 2; ty_i < rh - 2; ty_i += 4) {
+        render_sw_rect_fill_clip(fb, r, rx - 3, ry + ty_i, 3, 2, tassel_c);
+        render_sw_rect_fill_clip(fb, r, rx + rw, ry + ty_i, 3, 2, tassel_c);
+    }
+
+    /* Main woven carpet field & concentric borders */
+    render_sw_rect_fill_clip(fb, r, rx, ry, rw, rh, RSW_COL_OUTLINE_UMB);
+    render_sw_rect_fill_clip(fb, r, rx + 1, ry + 1, rw - 2, rh - 2, base_c);
+    render_sw_rect_border_clip(fb, r, rx + 3, ry + 3, rw - 6, rh - 6, border_c);
+    render_sw_rect_fill_clip(fb, r, rx + 6, ry + 6, rw - 12, rh - 12, inner_c);
+
+    if ((rug_style & 3U) > 0U) {
+        int32_t dy;
+        render_sw_rect_border_clip(fb, r, rx + 8, ry + 8, rw - 16, rh - 16, trim_c);
+        /* Corner diamond motifs */
+        render_sw_rect_fill_clip(fb, r, rx + 10, ry + 10, 4, 4, border_c);
+        render_sw_rect_fill_clip(fb, r, rx + rw - 14, ry + 10, 4, 4, border_c);
+        render_sw_rect_fill_clip(fb, r, rx + 10, ry + rh - 14, 4, 4, border_c);
+        render_sw_rect_fill_clip(fb, r, rx + rw - 14, ry + rh - 14, 4, 4, border_c);
+        /* Center woven diamond medallion */
+        for (dy = -10; dy <= 10; dy++) {
+            int32_t half = (10 - ((dy < 0) ? -dy : dy)) * 2;
+            render_sw_rect_fill_clip(fb, r, rcx - half, rcy + dy, half * 2 + 1, 1,
+                                     (((dy < 0) ? -dy : dy) <= 4) ? trim_c : border_c);
+        }
+        render_sw_rect_fill_clip(fb, r, rcx - 4, rcy - 3, 9, 7, base_c);
+        render_sw_rect_fill_clip(fb, r, rcx - 2, rcy - 1, 5, 3, trim_c);
+    } else {
+        /* Subtle horizontal warp stripes for plain woven mat */
+        for (ty_i = 10; ty_i < rh - 8; ty_i += 8) {
+            render_sw_rect_fill_clip(fb, r, rx + 6, ry + ty_i, rw - 12, 1, border_c);
+        }
+    }
+}
+
+static void rsw_draw_home_bed_upgrade_clip(
+    uint16_t *fb,
+    const ViewportRect *r,
+    int32_t sx,
+    int32_t sy,
+    uint8_t bed_tier
+) {
+    uint8_t tier = (bed_tier > 3U) ? 3U : bed_tier;
+    if (tier == 0U) {
+        return; /* Straw/base bed uses default TILE_BED */
+    }
+    if (tier == 1U) {
+        /* Oak: sturdy carved oak headboard posts + brass caps + amber blanket stripe */
+        render_sw_rect_fill_clip(fb, r, sx + 1, sy - 2, 3, 16, RSW_COL_OUTLINE_UMB);
+        render_sw_rect_fill_clip(fb, r, sx + 2, sy - 1, 1, 14, RSW_RGB(168, 114, 62));
+        render_sw_rect_fill_clip(fb, r, sx + 12, sy - 2, 3, 16, RSW_COL_OUTLINE_UMB);
+        render_sw_rect_fill_clip(fb, r, sx + 13, sy - 1, 1, 14, RSW_RGB(168, 114, 62));
+        render_sw_rect_fill_clip(fb, r, sx + 1, sy - 3, 3, 2, RSW_COL_GOLD_MID);
+        render_sw_rect_fill_clip(fb, r, sx + 12, sy - 3, 3, 2, RSW_COL_GOLD_MID);
+        render_sw_rect_fill_clip(fb, r, sx + 4, sy + 7, 8, 6, RSW_RGB(186, 112, 46));
+        render_sw_rect_fill_clip(fb, r, sx + 4, sy + 7, 8, 2, RSW_COL_GOLD_HI);
+    } else if (tier == 2U) {
+        /* Velvet: mahogany four-poster + plum-crimson canopy valance & duvet */
+        render_sw_rect_fill_clip(fb, r, sx + 1, sy - 5, 2, 20, RSW_COL_OUTLINE_UMB);
+        render_sw_rect_fill_clip(fb, r, sx + 13, sy - 5, 2, 20, RSW_COL_OUTLINE_UMB);
+        render_sw_rect_fill_clip(fb, r, sx + 1, sy - 6, 14, 4, RSW_COL_OUTLINE_IND);
+        render_sw_rect_fill_clip(fb, r, sx + 2, sy - 5, 12, 2, RSW_RGB(168, 36, 56));
+        render_sw_rect_fill_clip(fb, r, sx + 2, sy - 3, 12, 1, RSW_COL_GOLD_MID);
+        render_sw_rect_fill_clip(fb, r, sx + 4, sy + 7, 8, 6, RSW_RGB(142, 32, 62));
+        render_sw_rect_fill_clip(fb, r, sx + 4, sy + 7, 8, 2, RSW_RGB(242, 224, 198));
+    } else {
+        /* Royal: gilded gold four-poster canopy + crown crest + royal silk duvet */
+        render_sw_rect_fill_clip(fb, r, sx + 1, sy - 6, 2, 21, RSW_COL_GOLD_DARK);
+        render_sw_rect_fill_clip(fb, r, sx + 13, sy - 6, 2, 21, RSW_COL_GOLD_DARK);
+        render_sw_rect_fill_clip(fb, r, sx + 1, sy - 7, 14, 5, RSW_COL_OUTLINE_IND);
+        render_sw_rect_fill_clip(fb, r, sx + 2, sy - 6, 12, 3, RSW_RGB(178, 32, 48));
+        render_sw_rect_fill_clip(fb, r, sx + 2, sy - 4, 12, 1, RSW_COL_GOLD_HI);
+        render_sw_rect_fill_clip(fb, r, sx + 6, sy - 8, 4, 2, RSW_COL_GOLD_HI);
+        render_sw_pixel_clip(fb, r, sx + 7, sy - 7, RSW_COL_RUBY);
+        render_sw_pixel_clip(fb, r, sx + 1, sy - 8, RSW_COL_GOLD_HI);
+        render_sw_pixel_clip(fb, r, sx + 14, sy - 8, RSW_COL_GOLD_HI);
+        render_sw_rect_fill_clip(fb, r, sx + 4, sy + 7, 8, 6, RSW_RGB(186, 36, 52));
+        render_sw_rect_fill_clip(fb, r, sx + 4, sy + 7, 8, 2, RSW_COL_GOLD_HI);
+        render_sw_rect_fill_clip(fb, r, sx + 7, sy + 9, 2, 4, RSW_COL_GOLD_MID);
+    }
+}
+
+/* =========================================================================
+ * v13 Minigame Renderers: Spin-a-Wheel (3) & Sky-Skiff Space Shooter (4)
+ * ========================================================================= */
+
+static void rsw_render_wheel_minigame(uint16_t *fb, const EngineContext *ctx, uint32_t frame_count) {
+    static const ViewportRect full = { 0, 0, RENDER_SW_WIDTH, RENDER_SW_HEIGHT };
+    static const uint16_t k_wedge_col[8] = {
+        RSW_RGB(192, 48, 56),   /* 1 Crimson */
+        RSW_RGB(52, 118, 204),  /* 2 Sapphire */
+        RSW_RGB(48, 162, 96),   /* 3 Emerald */
+        RSW_RGB(218, 158, 44),  /* 4 Amber */
+        RSW_RGB(138, 68, 186),  /* 5 Violet */
+        RSW_RGB(42, 156, 162),  /* 6 Teal */
+        RSW_RGB(218, 98, 52),   /* 7 Coral */
+        RSW_RGB(118, 128, 146)  /* 8 Steel */
+    };
+    static const int8_t k_num_dx[8] = { 14, 34, 34, 14, -18, -38, -38, -18 };
+    static const int8_t k_num_dy[8] = { -39, -18, 12, 33, 33, 12, -18, -39 };
+    static const int8_t k_ptr_dx[8] = { 24, 54, 54, 24, -24, -54, -54, -24 };
+    static const int8_t k_ptr_dy[8] = { -54, -24, 24, 54, 54, 24, -24, -54 };
+    static const char *const k_stakes[3] = { "10G", "25G", "50G" };
+    int32_t cx = 114;
+    int32_t cy = 118;
+    int32_t outer_r = 62;
+    int32_t rim_r = 57;
+    int32_t outer_r2 = outer_r * outer_r;
+    int32_t rim_r2 = rim_r * rim_r;
+    uint8_t pick_idx = (uint8_t)(((ctx->wheel_pick >= 1U && ctx->wheel_pick <= 8U) ? (ctx->wheel_pick - 1U) : 0U) & 7U);
+    uint8_t pos_idx = (uint8_t)(ctx->wheel_pos & 7U);
+    bool spinning = (ctx->wheel_spin_ticks > 0U);
+    bool flash = ((frame_count >> 2) & 1U) != 0U;
+    int32_t dy, dx;
+    uint8_t wi;
+
+    rsw_rect_blend_clip(fb, &full, 0, 0, RENDER_SW_WIDTH, RENDER_SW_HEIGHT, RSW_COL_OUTLINE_IND, 148U);
+    rsw_draw_stone_panel(fb, &full, 24, 16, 272, 208, "SPIN-A-WHEEL");
+
+    /* Pure integer 8-wedge octagon/circle wheel (zero floats, zero trig!) */
+    for (dy = -outer_r; dy <= outer_r; dy++) {
+        int32_t dy2 = dy * dy;
+        for (dx = -outer_r; dx <= outer_r; dx++) {
+            int32_t d2 = dx * dx + dy2;
+            uint8_t wedge;
+            int32_t adx, ady;
+            uint16_t col;
+
+            if (d2 > outer_r2) {
+                continue;
+            }
+            if (d2 >= (outer_r - 2) * (outer_r - 2)) {
+                render_sw_pixel_clip(fb, &full, cx + dx, cy + dy, RSW_COL_OUTLINE_IND);
+                continue;
+            }
+            if (d2 > rim_r2) {
+                /* Gleaming carved brass rim */
+                col = (dy < 0) ? RSW_COL_GOLD_HI : RSW_COL_GOLD_DARK;
+                render_sw_pixel_clip(fb, &full, cx + dx, cy + dy, col);
+                continue;
+            }
+            if (d2 < 121) {
+                /* Central brass hub boss */
+                if (d2 >= 81) {
+                    render_sw_pixel_clip(fb, &full, cx + dx, cy + dy, RSW_COL_OUTLINE_IND);
+                } else if (d2 >= 25) {
+                    render_sw_pixel_clip(fb, &full, cx + dx, cy + dy, (dy < 0) ? RSW_COL_GOLD_HI : RSW_COL_GOLD_MID);
+                } else {
+                    render_sw_pixel_clip(fb, &full, cx + dx, cy + dy, RSW_COL_RUBY);
+                }
+                continue;
+            }
+
+            adx = (dx < 0) ? -dx : dx;
+            ady = (dy < 0) ? -dy : dy;
+            /* Clean 1-px spoke dividers between all 8 wedges */
+            if (dx == 0 || dy == 0 || adx == ady) {
+                render_sw_pixel_clip(fb, &full, cx + dx, cy + dy, RSW_COL_OUTLINE_IND);
+                continue;
+            }
+
+            /* Exact octant index 0..7 clockwise from N-NE */
+            if (dy < 0 && dx >= 0) {
+                wedge = (ady >= adx) ? (uint8_t)0U : (uint8_t)1U;
+            } else if (dy >= 0 && dx >= 0) {
+                wedge = (adx >= ady) ? (uint8_t)2U : (uint8_t)3U;
+            } else if (dy >= 0 && dx < 0) {
+                wedge = (ady >= adx) ? (uint8_t)4U : (uint8_t)5U;
+            } else {
+                wedge = (adx >= ady) ? (uint8_t)6U : (uint8_t)7U;
+            }
+
+            col = k_wedge_col[wedge];
+            if (wedge == pick_idx) {
+                /* Luminous gold highlight on the player's picked wedge */
+                col = render_sw_blend_565(col, RSW_COL_GOLD_HI, (d2 > (rim_r - 8) * (rim_r - 8)) ? 170U : 84U);
+            }
+            if (wedge == pos_idx) {
+                col = render_sw_blend_565(col, RSW_COL_WHITE, spinning ? 130U : (flash ? 95U : 50U));
+            }
+            render_sw_pixel_clip(fb, &full, cx + dx, cy + dy, col);
+        }
+    }
+
+    /* 8 Wedge number labels (1..8) */
+    for (wi = 0U; wi < 8U; wi++) {
+        char nbuf[2];
+        uint16_t fg = (wi == pick_idx || wi == pos_idx) ? RSW_COL_GOLD_HI : RSW_COL_WHITE;
+        nbuf[0] = (char)('1' + wi);
+        nbuf[1] = '\0';
+        render_sw_draw_text_5x7(fb, &full, cx + (int32_t)k_num_dx[wi], cy + (int32_t)k_num_dy[wi],
+                                nbuf, fg, RSW_COL_OUTLINE_IND);
+    }
+
+    /* Rotating golden pointer diamond riding the active wedge rim */
+    {
+        int32_t px = cx + (int32_t)k_ptr_dx[pos_idx];
+        int32_t py = cy + (int32_t)k_ptr_dy[pos_idx];
+        uint16_t pcol = (spinning && flash) ? RSW_COL_WHITE : RSW_COL_GOLD_HI;
+        render_sw_rect_fill_clip(fb, &full, px - 5, py - 5, 10, 10, RSW_COL_OUTLINE_IND);
+        render_sw_rect_fill_clip(fb, &full, px - 4, py - 4, 8, 8, RSW_COL_GOLD_MID);
+        render_sw_rect_fill_clip(fb, &full, px - 2, py - 2, 4, 4, pcol);
+    }
+
+    /* Right-side compact stone readout card */
+    render_sw_rect_fill_clip(fb, &full, 194, 46, 88, 146, RSW_RGB(30, 26, 40));
+    render_sw_rect_border_clip(fb, &full, 194, 46, 88, 146, RSW_COL_STONE_LIGHT);
+    render_sw_rect_border_clip(fb, &full, 195, 47, 86, 144, RSW_COL_GOLD_DARK);
+
+    rsw_draw_text_centered(fb, &full, 238, 56, "PICK", RSW_COL_STONE_LIGHT, RSW_COL_OUTLINE_IND, 1);
+    render_sw_rect_fill_clip(fb, &full, 222, 68, 32, 24, RSW_COL_OUTLINE_IND);
+    render_sw_rect_fill_clip(fb, &full, 223, 69, 30, 22, k_wedge_col[pick_idx]);
+    render_sw_rect_border_clip(fb, &full, 222, 68, 32, 24, RSW_COL_GOLD_HI);
+    {
+        char pbuf[2];
+        pbuf[0] = (char)('1' + pick_idx);
+        pbuf[1] = '\0';
+        render_sw_draw_text_5x7_scaled(fb, &full, 233, 73, pbuf, RSW_COL_WHITE, RSW_COL_OUTLINE_IND, 2);
+    }
+
+    rsw_draw_text_centered(fb, &full, 238, 102, "BET", RSW_COL_STONE_LIGHT, RSW_COL_OUTLINE_IND, 1);
+    for (wi = 0U; wi < 3U; wi++) {
+        bool sel = ((ctx->wheel_stake_idx % 3U) == wi);
+        int32_t by = 114 + (int32_t)wi * 16;
+        if (sel) {
+            render_sw_rect_fill_clip(fb, &full, 208, by - 2, 60, 12, RSW_RGB(78, 58, 30));
+            render_sw_rect_border_clip(fb, &full, 208, by - 2, 60, 12, RSW_COL_GOLD_HI);
+        }
+        rsw_draw_text_centered(fb, &full, 238, by, k_stakes[wi],
+                               sel ? RSW_COL_GOLD_HI : RSW_COL_WHITE, RSW_COL_OUTLINE_IND, 1);
+    }
+
+    /* Live landed indicator / spinning status */
+    if (spinning) {
+        rsw_draw_text_centered(fb, &full, 238, 172, "SPINNING",
+                               flash ? RSW_COL_GOLD_HI : RSW_COL_WHITE, RSW_COL_OUTLINE_IND, 1);
+    } else if (pos_idx == pick_idx) {
+        rsw_draw_text_centered(fb, &full, 238, 172, "MATCH!", RSW_COL_EMERALD, RSW_COL_OUTLINE_IND, 1);
+    } else {
+        char at_buf[12];
+        uint32_t ap = 0U;
+        rsw_buf_append_str(at_buf, (uint32_t)sizeof(at_buf), &ap, "AT: ");
+        rsw_buf_append_u16(at_buf, (uint32_t)sizeof(at_buf), &ap, (uint16_t)(pos_idx + 1U));
+        rsw_draw_text_centered(fb, &full, 238, 172, at_buf, RSW_COL_STONE_LIGHT, RSW_COL_OUTLINE_IND, 1);
+    }
+
+    rsw_draw_text_centered(fb, &full, 160, 204, "A:SPIN  LR:NUM  UD:BET  B:EXIT",
+                           RSW_COL_STONE_LIGHT, RSW_COL_OUTLINE_IND, 1);
+}
+
+static void rsw_render_shooter_minigame(uint16_t *fb, const EngineContext *ctx, uint32_t frame_count) {
+    static const ViewportRect full = { 0, 0, RENDER_SW_WIDTH, RENDER_SW_HEIGHT };
+    int32_t sx0 = 80;
+    int32_t sy0 = 42;
+    int32_t sw = 160;
+    int32_t sh = 128;
+    ViewportRect scr_clip;
+    int32_t py_i;
+    uint32_t si, ei;
+    char num[12];
+    int32_t ship_x;
+    int32_t ship_y;
+    uint8_t lives = (ctx->sh_lives > 5U) ? 5U : ctx->sh_lives;
+
+    scr_clip.clip_x0 = (int16_t)sx0;
+    scr_clip.clip_y0 = (int16_t)sy0;
+    scr_clip.clip_x1 = (int16_t)(sx0 + sw);
+    scr_clip.clip_y1 = (int16_t)(sy0 + sh);
+
+    /* Warm carved walnut-wood arcade cabinet body */
+    render_sw_rect_fill_clip(fb, &full, 0, 0, RENDER_SW_WIDTH, RENDER_SW_HEIGHT, RSW_RGB(56, 32, 20));
+    render_sw_rect_fill_clip(fb, &full, 6, 6, 308, 228, RSW_RGB(88, 52, 30));
+    /* Subtle wood plank grooves */
+    for (py_i = 18; py_i < 230; py_i += 20) {
+        render_sw_rect_fill_clip(fb, &full, 8, py_i, 304, 1, RSW_RGB(68, 38, 22));
+    }
+    render_sw_rect_border_clip(fb, &full, 6, 6, 308, 228, RSW_COL_OUTLINE_UMB);
+    render_sw_rect_border_clip(fb, &full, 8, 8, 304, 224, RSW_COL_GOLD_DARK);
+    /* Brass cabinet corner rivets */
+    render_sw_rect_fill_clip(fb, &full, 12, 12, 3, 3, RSW_COL_GOLD_HI);
+    render_sw_rect_fill_clip(fb, &full, 305, 12, 3, 3, RSW_COL_GOLD_HI);
+    render_sw_rect_fill_clip(fb, &full, 12, 225, 3, 3, RSW_COL_GOLD_HI);
+    render_sw_rect_fill_clip(fb, &full, 305, 225, 3, 3, RSW_COL_GOLD_HI);
+
+    /* Top Brass Marquee Plate */
+    render_sw_rect_fill_clip(fb, &full, 44, 11, 232, 24, RSW_RGB(30, 22, 24));
+    render_sw_rect_border_clip(fb, &full, 44, 11, 232, 24, RSW_COL_GOLD_MID);
+    render_sw_rect_border_clip(fb, &full, 46, 13, 228, 20, RSW_COL_GOLD_DARK);
+    render_sw_rect_fill_clip(fb, &full, 54, 19, 6, 6, ((frame_count >> 4) & 1U) ? RSW_COL_EMERALD : RSW_COL_GOLD_HI);
+    render_sw_rect_fill_clip(fb, &full, 260, 19, 6, 6, ((frame_count >> 4) & 1U) ? RSW_COL_GOLD_HI : RSW_COL_EMERALD);
+    rsw_draw_text_centered(fb, &full, 160, 16, "SKY-SKIFF", RSW_COL_GOLD_HI, RSW_COL_GOLD_DARK, 2);
+
+    /* Inner Brass CRT Bezel Frame */
+    render_sw_rect_fill_clip(fb, &full, sx0 - 6, sy0 - 4, sw + 12, sh + 8, RSW_COL_GOLD_DARK);
+    render_sw_rect_border_clip(fb, &full, sx0 - 6, sy0 - 4, sw + 12, sh + 8, RSW_COL_GOLD_HI);
+    render_sw_rect_border_clip(fb, &full, sx0 - 3, sy0 - 2, sw + 6, sh + 4, RSW_COL_OUTLINE_IND);
+
+    /* Deep space starfield sky */
+    for (py_i = 0; py_i < sh; py_i++) {
+        uint8_t grad = (uint8_t)((py_i * 180) / sh);
+        uint16_t sky_c = render_sw_blend_565(RSW_RGB(8, 10, 26), RSW_RGB(20, 18, 48), grad);
+        render_sw_rect_fill_clip(fb, &scr_clip, sx0, sy0 + py_i, sw, 1, sky_c);
+    }
+    /* Scrolling multi-speed pixel stars */
+    for (si = 0U; si < 30U; si++) {
+        uint32_t h = rsw_hash_u32(si * 263U + 37U);
+        uint32_t spd = (si % 3U) + 1U;
+        int32_t stx = sx0 + (int32_t)(h % (uint32_t)sw);
+        int32_t sty = sy0 + (int32_t)(((h >> 8) + ((frame_count * spd) >> 1)) % (uint32_t)sh);
+        uint16_t scol = (spd == 3U) ? RSW_COL_WHITE :
+                        (spd == 2U) ? RSW_RGB(168, 212, 248) : RSW_RGB(128, 122, 168);
+        render_sw_pixel_clip(fb, &scr_clip, stx, sty, scol);
+    }
+
+    /* Tumbling Meteors (even) & Brass Star-Drones (odd) */
+    for (ei = 0U; ei < 6U; ei++) {
+        int32_t ex, ey;
+        if (ctx->sh_ey[ei] == 0U) {
+            continue;
+        }
+        ex = sx0 + (int32_t)ctx->sh_ex[ei];
+        ey = sy0 + (int32_t)ctx->sh_ey[ei];
+        if (ey > sy0 + sh - 4) {
+            ey = sy0 + sh - 4;
+        }
+        if ((ei & 1U) == 0U) {
+            /* Tumbling rocky meteor */
+            int32_t tum = (int32_t)(((frame_count >> 3) + ei) & 1U);
+            render_sw_rect_fill_clip(fb, &scr_clip, ex - 5, ey - 5, 10, 10, RSW_COL_OUTLINE_IND);
+            render_sw_rect_fill_clip(fb, &scr_clip, ex - 4, ey - 4, 8, 8, RSW_RGB(132, 114, 102));
+            render_sw_rect_fill_clip(fb, &scr_clip, ex - 3 + tum, ey - 3, 4, 3, RSW_RGB(178, 158, 138));
+            render_sw_rect_fill_clip(fb, &scr_clip, ex + 1 - tum, ey + 1, 2, 2, RSW_RGB(78, 66, 72));
+        } else {
+            /* Winged brass star-drone */
+            uint16_t eye = ((frame_count >> 2) & 1U) ? RSW_COL_HEART_HI : RSW_COL_RUBY;
+            render_sw_rect_fill_clip(fb, &scr_clip, ex - 6, ey - 2, 12, 4, RSW_COL_OUTLINE_IND);
+            render_sw_rect_fill_clip(fb, &scr_clip, ex - 4, ey - 4, 8, 8, RSW_COL_OUTLINE_IND);
+            render_sw_rect_fill_clip(fb, &scr_clip, ex - 5, ey - 1, 10, 2, RSW_COL_GOLD_MID);
+            render_sw_rect_fill_clip(fb, &scr_clip, ex - 3, ey - 3, 6, 6, RSW_RGB(148, 92, 42));
+            render_sw_rect_fill_clip(fb, &scr_clip, ex - 1, ey - 1, 2, 2, eye);
+        }
+    }
+
+    /* Bright golden energy bolt */
+    if (ctx->sh_by > 0U) {
+        int32_t bx = sx0 + (int32_t)ctx->sh_bx;
+        int32_t by = sy0 + (int32_t)ctx->sh_by;
+        render_sw_rect_fill_clip(fb, &scr_clip, bx - 2, by - 4, 5, 9, RSW_RGB(218, 128, 32));
+        render_sw_rect_fill_clip(fb, &scr_clip, bx - 1, by - 5, 3, 10, RSW_COL_GOLD_HI);
+        render_sw_rect_fill_clip(fb, &scr_clip, bx, by - 4, 1, 7, RSW_COL_WHITE);
+    }
+
+    /* Winged Sky-Skiff player ship */
+    ship_x = sx0 + (int32_t)ctx->sh_px;
+    ship_y = sy0 + 104;
+    {
+        int32_t flame = (int32_t)((frame_count >> 1) & 3U);
+        /* Twin thruster exhaust plumes */
+        render_sw_rect_fill_clip(fb, &scr_clip, ship_x - 3, ship_y + 6, 2, 3 + flame, RSW_RGB(252, 168, 48));
+        render_sw_rect_fill_clip(fb, &scr_clip, ship_x + 2, ship_y + 6, 2, 3 + flame, RSW_RGB(252, 168, 48));
+        render_sw_pixel_clip(fb, &scr_clip, ship_x - 3, ship_y + 6, RSW_COL_WHITE);
+        render_sw_pixel_clip(fb, &scr_clip, ship_x + 2, ship_y + 6, RSW_COL_WHITE);
+        /* Swept delta wings */
+        render_sw_rect_fill_clip(fb, &scr_clip, ship_x - 9, ship_y + 1, 19, 5, RSW_COL_OUTLINE_IND);
+        render_sw_rect_fill_clip(fb, &scr_clip, ship_x - 8, ship_y + 2, 17, 3, RSW_RGB(212, 198, 168));
+        render_sw_rect_fill_clip(fb, &scr_clip, ship_x - 8, ship_y + 2, 3, 3, RSW_COL_RUBY);
+        render_sw_rect_fill_clip(fb, &scr_clip, ship_x + 6, ship_y + 2, 3, 3, RSW_COL_RUBY);
+        /* Fuselage, canopy & golden nose cannon */
+        render_sw_rect_fill_clip(fb, &scr_clip, ship_x - 3, ship_y - 5, 7, 11, RSW_COL_OUTLINE_IND);
+        render_sw_rect_fill_clip(fb, &scr_clip, ship_x - 2, ship_y - 4, 5, 9, RSW_COL_GOLD_MID);
+        render_sw_rect_fill_clip(fb, &scr_clip, ship_x - 1, ship_y - 2, 3, 4, RSW_RGB(112, 224, 248));
+        render_sw_pixel_clip(fb, &scr_clip, ship_x, ship_y - 6, RSW_COL_GOLD_HI);
+        render_sw_pixel_clip(fb, &scr_clip, ship_x, ship_y - 7, RSW_COL_WHITE);
+    }
+
+    /* Left Brass Telemetry Plate: SCORE / WAVE / BEST */
+    render_sw_rect_fill_clip(fb, &full, 14, 46, 56, 120, RSW_RGB(34, 28, 30));
+    render_sw_rect_border_clip(fb, &full, 14, 46, 56, 120, RSW_COL_GOLD_MID);
+    rsw_draw_text_centered(fb, &full, 42, 54, "SCORE", RSW_COL_GOLD_HI, RSW_COL_OUTLINE_IND, 1);
+    rsw_u16_to_dec(ctx->sh_score, num);
+    rsw_draw_text_centered(fb, &full, 42, 66, num, RSW_COL_WHITE, RSW_COL_OUTLINE_IND, 1);
+
+    render_sw_rect_fill_clip(fb, &full, 20, 80, 44, 1, RSW_COL_GOLD_DARK);
+    rsw_draw_text_centered(fb, &full, 42, 88, "WAVE", RSW_COL_GOLD_HI, RSW_COL_OUTLINE_IND, 1);
+    rsw_u16_to_dec((uint16_t)(ctx->sh_wave == 0U ? 1U : ctx->sh_wave), num);
+    rsw_draw_text_centered(fb, &full, 42, 100, num, RSW_RGB(118, 224, 248), RSW_COL_OUTLINE_IND, 1);
+
+    render_sw_rect_fill_clip(fb, &full, 20, 114, 44, 1, RSW_COL_GOLD_DARK);
+    rsw_draw_text_centered(fb, &full, 42, 122, "BEST", RSW_COL_GOLD_HI, RSW_COL_OUTLINE_IND, 1);
+    rsw_u16_to_dec(ctx->shooter_best, num);
+    rsw_draw_text_centered(fb, &full, 42, 134, num, RSW_COL_EMERALD, RSW_COL_OUTLINE_IND, 1);
+
+    /* Right Brass Telemetry Plate: LIVES hearts */
+    render_sw_rect_fill_clip(fb, &full, 250, 46, 56, 120, RSW_RGB(34, 28, 30));
+    render_sw_rect_border_clip(fb, &full, 250, 46, 56, 120, RSW_COL_GOLD_MID);
+    rsw_draw_text_centered(fb, &full, 278, 56, "LIVES", RSW_COL_GOLD_HI, RSW_COL_OUTLINE_IND, 1);
+    for (si = 0U; si < 3U; si++) {
+        uint8_t hst = (si < lives) ? 2U : 0U;
+        rsw_draw_heart_icon(fb, &full, 264 + (int32_t)si * 10, 72, hst);
+    }
+    if (lives > 3U) {
+        for (si = 3U; si < lives; si++) {
+            rsw_draw_heart_icon(fb, &full, 268 + (int32_t)(si - 3U) * 10, 84, 2U);
+        }
+    }
+    render_sw_rect_fill_clip(fb, &full, 256, 102, 44, 1, RSW_COL_GOLD_DARK);
+    rsw_draw_text_centered(fb, &full, 278, 112, "LR", RSW_COL_WHITE, RSW_COL_OUTLINE_IND, 1);
+    rsw_draw_text_centered(fb, &full, 278, 122, "FLY", RSW_COL_STONE_LIGHT, RSW_COL_OUTLINE_IND, 1);
+    rsw_draw_text_centered(fb, &full, 278, 138, "A", RSW_COL_GOLD_HI, RSW_COL_OUTLINE_IND, 1);
+    rsw_draw_text_centered(fb, &full, 278, 148, "FIRE", RSW_COL_STONE_LIGHT, RSW_COL_OUTLINE_IND, 1);
+
+    /* Bottom carved wooden arcade control deck with miniature joystick & buttons */
+    render_sw_rect_fill_clip(fb, &full, 28, 182, 264, 42, RSW_RGB(42, 26, 20));
+    render_sw_rect_border_clip(fb, &full, 28, 182, 264, 42, RSW_COL_GOLD_MID);
+    /* Mini joystick */
+    render_sw_rect_fill_clip(fb, &full, 50, 200, 14, 6, RSW_RGB(28, 26, 36));
+    render_sw_rect_fill_clip(fb, &full, 56, 193, 2, 8, RSW_RGB(192, 198, 212));
+    render_sw_rect_fill_clip(fb, &full, 54, 189, 6, 5, RSW_COL_RUBY);
+    render_sw_pixel_clip(fb, &full, 55, 190, RSW_COL_HEART_HI);
+    /* Mini arcade push buttons */
+    render_sw_rect_fill_clip(fb, &full, 248, 196, 10, 6, RSW_COL_GOLD_HI);
+    render_sw_rect_fill_clip(fb, &full, 264, 196, 10, 6, RSW_COL_EMERALD);
+    rsw_draw_text_centered(fb, &full, 160, 199, "LR:FLY  A:FIRE  B:EXIT", RSW_COL_GOLD_HI, RSW_COL_OUTLINE_IND, 1);
+}
+
+/* =========================================================================
+ * v13 Stone-Framed UI Overlays (House Shop, Restore, Museum, Hub Menu)
+ * ========================================================================= */
+
+static void rsw_render_house_shop_overlay(uint16_t *fb, const EngineContext *ctx) {
+    static const ViewportRect full = { 0, 0, RENDER_SW_WIDTH, RENDER_SW_HEIGHT };
+    static const char *const k_cats[4] = { "BED", "RUG", "WALL", "LANTERN" };
+    static const char *const k_bed_names[4] = { "STRAW", "OAK", "VELVET", "ROYAL" };
+    static const char *const k_rug_names[4] = { "PLAIN", "CRIMSON", "ROYAL", "EMERALD" };
+    static const char *const k_wall_names[4] = { "TIMBER", "CREAM", "AZURE", "SUNSTONE" };
+    static const char *const k_lan_names[4] = { "AMBER", "GOLD", "ROSE", "JADE" };
+    static const uint16_t k_costs[4][3] = {
+        { 80U, 220U, 500U }, /* Bed */
+        { 50U, 100U, 180U }, /* Rug */
+        { 60U, 140U, 260U }, /* Wall */
+        { 40U,  90U, 160U }  /* Lantern */
+    };
+    static const uint16_t k_swatches[4][4] = {
+        { RSW_RGB(186, 162, 102), RSW_RGB(168, 114, 62), RSW_RGB(142, 32, 62), RSW_COL_GOLD_HI },
+        { RSW_RGB(182, 162, 128), RSW_RGB(186, 54, 58), RSW_RGB(56, 102, 188), RSW_RGB(48, 146, 98) },
+        { RSW_RGB(142, 98, 60), RSW_RGB(244, 232, 206), RSW_RGB(108, 158, 218), RSW_RGB(238, 178, 96) },
+        { RSW_RGB(252, 178, 58), RSW_RGB(252, 240, 128), RSW_RGB(252, 152, 188), RSW_RGB(108, 238, 178) }
+    };
+    uint8_t tiers[4];
+    uint8_t pidx = (ctx->shop_player_idx < ctx->local_players) ? ctx->shop_player_idx : 0U;
+    uint16_t gems = (uint16_t)(ctx->profiles[pidx].gems_banked + ctx->profiles[pidx].gems_unbanked);
+    uint8_t i;
+
+    tiers[0] = (ctx->house_bed_tier > 3U) ? 3U : ctx->house_bed_tier;
+    tiers[1] = (ctx->house_rug_style > 3U) ? 3U : ctx->house_rug_style;
+    tiers[2] = (ctx->house_wall_style > 3U) ? 3U : ctx->house_wall_style;
+    tiers[3] = (ctx->house_lantern_col > 3U) ? 3U : ctx->house_lantern_col;
+
+    rsw_rect_blend_clip(fb, &full, 0, 0, RENDER_SW_WIDTH, RENDER_SW_HEIGHT, RSW_COL_OUTLINE_IND, 138U);
+    rsw_draw_stone_panel(fb, &full, 32, 34, 256, 170, "HOME UPGRADES");
+    rsw_draw_gem_badge(fb, &full, 224, 43, gems);
+
+    for (i = 0U; i < 5U; i++) {
+        bool sel = (ctx->house_shop_cursor == i);
+        int32_t ry = 66 + (int32_t)i * 22;
+        if (sel) {
+            render_sw_rect_fill_clip(fb, &full, 44, ry - 4, 232, 16, RSW_RGB(56, 48, 68));
+            render_sw_rect_border_clip(fb, &full, 44, ry - 4, 232, 16, RSW_COL_GOLD_DARK);
+            render_sw_draw_text_5x7(fb, &full, 48, ry, ">", RSW_COL_GOLD_HI, RSW_COL_OUTLINE_IND);
+        }
+        if (i == 4U) {
+            render_sw_draw_text_5x7(fb, &full, 60, ry, "LEAVE", sel ? RSW_COL_GOLD_HI : RSW_COL_WHITE, RSW_COL_OUTLINE_IND);
+        } else {
+            uint8_t t = tiers[i];
+            const char *style_name = (i == 0U) ? k_bed_names[t] :
+                                     (i == 1U) ? k_rug_names[t] :
+                                     (i == 2U) ? k_wall_names[t] : k_lan_names[t];
+            char tbuf[8];
+            uint32_t tp = 0U;
+            rsw_buf_append_str(tbuf, (uint32_t)sizeof(tbuf), &tp, "T");
+            rsw_buf_append_u16(tbuf, (uint32_t)sizeof(tbuf), &tp, (uint16_t)(t + 1U));
+
+            render_sw_draw_text_5x7(fb, &full, 60, ry, k_cats[i], sel ? RSW_COL_GOLD_HI : RSW_COL_WHITE, RSW_COL_OUTLINE_IND);
+            /* Color swatch preview */
+            render_sw_rect_fill_clip(fb, &full, 114, ry - 1, 10, 9, RSW_COL_OUTLINE_IND);
+            render_sw_rect_fill_clip(fb, &full, 115, ry, 8, 7, k_swatches[i][t]);
+            render_sw_draw_text_5x7(fb, &full, 128, ry, style_name, RSW_COL_WHITE, RSW_COL_OUTLINE_IND);
+            render_sw_draw_text_5x7(fb, &full, 186, ry, tbuf, RSW_RGB(142, 212, 244), RSW_COL_OUTLINE_IND);
+
+            if (t >= 3U) {
+                render_sw_draw_text_5x7(fb, &full, 224, ry, "[MAX]", RSW_COL_EMERALD, RSW_COL_OUTLINE_IND);
+            } else {
+                char pbuf[12];
+                uint32_t pp = 0U;
+                rsw_buf_append_u16(pbuf, (uint32_t)sizeof(pbuf), &pp, k_costs[i][t]);
+                rsw_buf_append_str(pbuf, (uint32_t)sizeof(pbuf), &pp, "G");
+                render_sw_draw_text_5x7(fb, &full, 232, ry, pbuf, RSW_COL_GOLD_HI, RSW_COL_OUTLINE_IND);
+            }
+        }
+    }
+    rsw_draw_text_centered(fb, &full, 160, 186, "UD:SELECT  A:UPGRADE  B:EXIT", RSW_COL_STONE_LIGHT, RSW_COL_OUTLINE_IND, 1);
+}
+
+static void rsw_render_restore_overlay(uint16_t *fb, const EngineContext *ctx) {
+    static const ViewportRect full = { 0, 0, RENDER_SW_WIDTH, RENDER_SW_HEIGHT };
+    static const char *const k_names[5] = {
+        "PLAZA FOUNTAIN",
+        "BRIDGE LANTERNS",
+        "MARKET UPGRADE",
+        "GYM BANNER HALL",
+        "RELIC CROWN"
+    };
+    static const uint16_t k_prices[5] = { 150U, 250U, 350U, 450U, 750U };
+    static const uint16_t k_pips[5] = {
+        RSW_RGB(78, 204, 228),
+        RSW_COL_GOLD_HI,
+        RSW_COL_RUBY,
+        RSW_RGB(218, 68, 72),
+        RSW_COL_GOLD_MID
+    };
+    uint8_t pidx = (ctx->shop_player_idx < ctx->local_players) ? ctx->shop_player_idx : 0U;
+    uint16_t gems = (uint16_t)(ctx->profiles[pidx].gems_banked + ctx->profiles[pidx].gems_unbanked);
+    uint8_t built_count = rsw_popcount_u8(ctx->village_projects, 5U);
+    char hdr[16];
+    uint32_t hp = 0U;
+    uint8_t i;
+
+    rsw_rect_blend_clip(fb, &full, 0, 0, RENDER_SW_WIDTH, RENDER_SW_HEIGHT, RSW_COL_OUTLINE_IND, 138U);
+    rsw_draw_stone_panel(fb, &full, 28, 28, 264, 184, "VILLAGE RESTORATION");
+
+    rsw_buf_append_u16(hdr, (uint32_t)sizeof(hdr), &hp, (uint16_t)built_count);
+    rsw_buf_append_str(hdr, (uint32_t)sizeof(hdr), &hp, "/5 BUILT");
+    render_sw_draw_text_5x7(fb, &full, 42, 53, hdr, RSW_COL_EMERALD, RSW_COL_OUTLINE_IND);
+    rsw_draw_gem_badge(fb, &full, 228, 53, gems);
+
+    for (i = 0U; i < 6U; i++) {
+        bool sel = (ctx->restore_cursor == i);
+        int32_t ry = 70 + (int32_t)i * 20;
+        if (sel) {
+            render_sw_rect_fill_clip(fb, &full, 40, ry - 4, 240, 15, RSW_RGB(56, 48, 68));
+            render_sw_rect_border_clip(fb, &full, 40, ry - 4, 240, 15, RSW_COL_GOLD_DARK);
+            render_sw_draw_text_5x7(fb, &full, 44, ry, ">", RSW_COL_GOLD_HI, RSW_COL_OUTLINE_IND);
+        }
+        if (i == 5U) {
+            render_sw_draw_text_5x7(fb, &full, 58, ry, "LEAVE", sel ? RSW_COL_GOLD_HI : RSW_COL_WHITE, RSW_COL_OUTLINE_IND);
+        } else {
+            bool built = (ctx->village_projects & (uint8_t)(1U << i)) != 0U;
+            render_sw_rect_fill_clip(fb, &full, 58, ry, 7, 7, RSW_COL_OUTLINE_IND);
+            render_sw_rect_fill_clip(fb, &full, 59, ry + 1, 5, 5, built ? k_pips[i] : RSW_COL_STONE_DARK);
+            render_sw_draw_text_5x7(fb, &full, 70, ry, k_names[i],
+                                    sel ? RSW_COL_GOLD_HI : (built ? RSW_COL_STONE_RIM : RSW_COL_WHITE),
+                                    RSW_COL_OUTLINE_IND);
+            if (built) {
+                render_sw_draw_text_5x7(fb, &full, 226, ry, "[BUILT]", RSW_COL_EMERALD, RSW_COL_OUTLINE_IND);
+            } else {
+                char pbuf[12];
+                uint32_t pp = 0U;
+                rsw_buf_append_u16(pbuf, (uint32_t)sizeof(pbuf), &pp, k_prices[i]);
+                rsw_buf_append_str(pbuf, (uint32_t)sizeof(pbuf), &pp, "G");
+                render_sw_draw_text_5x7(fb, &full, 236, ry, pbuf, RSW_COL_GOLD_HI, RSW_COL_OUTLINE_IND);
+            }
+        }
+    }
+    rsw_draw_text_centered(fb, &full, 160, 194, "UD:SELECT  A:BUILD  B:EXIT", RSW_COL_STONE_LIGHT, RSW_COL_OUTLINE_IND, 1);
+}
+
+static void rsw_render_museum_overlay(uint16_t *fb, const EngineContext *ctx) {
+    static const ViewportRect full = { 0, 0, RENDER_SW_WIDTH, RENDER_SW_HEIGHT };
+    static const uint16_t k_fish_cols[4] = {
+        RSW_RGB(168, 224, 232),
+        RSW_RGB(92, 184, 248),
+        RSW_RGB(252, 198, 68),
+        RSW_RGB(252, 118, 128)
+    };
+    static const uint16_t k_medal_cols[5] = {
+        RSW_RGB(148, 152, 164),
+        RSW_RGB(238, 198, 92),
+        RSW_RGB(214, 148, 64),
+        RSW_RGB(148, 128, 214),
+        RSW_RGB(216, 62, 72)
+    };
+    static const uint16_t k_proj_cols[5] = {
+        RSW_RGB(78, 204, 228),
+        RSW_COL_GOLD_HI,
+        RSW_COL_RUBY,
+        RSW_RGB(218, 68, 72),
+        RSW_COL_EMERALD
+    };
+    uint8_t n_fish = rsw_popcount_u8(ctx->museum_fish_mask, 4U);
+    uint8_t n_medals = rsw_popcount_u8(ctx->boss_medal_mask, 5U);
+    uint8_t n_relics = (ctx->relic_count > 3U) ? 3U : ctx->relic_count;
+    uint8_t n_proj = rsw_popcount_u8(ctx->village_projects, 5U);
+    char buf[16];
+    uint32_t p;
+    uint8_t i;
+
+    rsw_rect_blend_clip(fb, &full, 0, 0, RENDER_SW_WIDTH, RENDER_SW_HEIGHT, RSW_COL_OUTLINE_IND, 142U);
+    rsw_draw_stone_panel(fb, &full, 30, 26, 260, 188, "TROPHY MUSEUM");
+
+    /* Row 0: Fish (X/4) */
+    render_sw_draw_text_5x7(fb, &full, 46, 60, "FISH", RSW_COL_WHITE, RSW_COL_OUTLINE_IND);
+    for (i = 0U; i < 4U; i++) {
+        bool has = (ctx->museum_fish_mask & (uint8_t)(1U << i)) != 0U;
+        int32_t px = 148 + (int32_t)i * 18;
+        render_sw_rect_fill_clip(fb, &full, px, 58, 12, 10, RSW_COL_OUTLINE_IND);
+        render_sw_rect_fill_clip(fb, &full, px + 1, 59, 10, 8, has ? k_fish_cols[i] : RSW_RGB(42, 38, 52));
+        if (has) {
+            render_sw_pixel_clip(fb, &full, px + 2, 60, RSW_COL_WHITE);
+        }
+    }
+    p = 0U;
+    rsw_buf_append_u16(buf, (uint32_t)sizeof(buf), &p, (uint16_t)n_fish);
+    rsw_buf_append_str(buf, (uint32_t)sizeof(buf), &p, "/4");
+    render_sw_draw_text_5x7(fb, &full, 250, 60, buf, RSW_COL_GOLD_HI, RSW_COL_OUTLINE_IND);
+
+    /* Row 1: Gym Medals (X/5) */
+    render_sw_draw_text_5x7(fb, &full, 46, 86, "GYM MEDALS", RSW_COL_WHITE, RSW_COL_OUTLINE_IND);
+    for (i = 0U; i < 5U; i++) {
+        bool has = (ctx->boss_medal_mask & (uint8_t)(1U << i)) != 0U;
+        int32_t px = 148 + (int32_t)i * 18;
+        render_sw_rect_fill_clip(fb, &full, px + 1, 83, 10, 12, RSW_COL_OUTLINE_IND);
+        render_sw_rect_fill_clip(fb, &full, px, 84, 12, 10, RSW_COL_OUTLINE_IND);
+        render_sw_rect_fill_clip(fb, &full, px + 2, 85, 8, 8, has ? k_medal_cols[i] : RSW_RGB(42, 38, 52));
+        if (has) {
+            render_sw_rect_fill_clip(fb, &full, px + 3, 86, 3, 2, RSW_COL_GOLD_HI);
+        }
+    }
+    p = 0U;
+    rsw_buf_append_u16(buf, (uint32_t)sizeof(buf), &p, (uint16_t)n_medals);
+    rsw_buf_append_str(buf, (uint32_t)sizeof(buf), &p, "/5");
+    render_sw_draw_text_5x7(fb, &full, 250, 86, buf, RSW_COL_GOLD_HI, RSW_COL_OUTLINE_IND);
+
+    /* Row 2: Relics (X/3) */
+    render_sw_draw_text_5x7(fb, &full, 46, 112, "RELICS", RSW_COL_WHITE, RSW_COL_OUTLINE_IND);
+    for (i = 0U; i < 3U; i++) {
+        bool has = (i < n_relics);
+        int32_t px = 148 + (int32_t)i * 18;
+        render_sw_rect_fill_clip(fb, &full, px, 110, 12, 10, RSW_COL_OUTLINE_IND);
+        render_sw_rect_fill_clip(fb, &full, px + 1, 112, 10, 7, has ? RSW_COL_GOLD_MID : RSW_RGB(42, 38, 52));
+        if (has) {
+            render_sw_pixel_clip(fb, &full, px + 2, 111, RSW_COL_GOLD_HI);
+            render_sw_pixel_clip(fb, &full, px + 5, 110, RSW_COL_GOLD_HI);
+            render_sw_pixel_clip(fb, &full, px + 9, 111, RSW_COL_GOLD_HI);
+            render_sw_pixel_clip(fb, &full, px + 5, 114, RSW_COL_RUBY);
+        }
+    }
+    p = 0U;
+    rsw_buf_append_u16(buf, (uint32_t)sizeof(buf), &p, (uint16_t)n_relics);
+    rsw_buf_append_str(buf, (uint32_t)sizeof(buf), &p, "/3");
+    render_sw_draw_text_5x7(fb, &full, 250, 112, buf, RSW_COL_GOLD_HI, RSW_COL_OUTLINE_IND);
+
+    /* Row 3: Town Projects (X/5) */
+    render_sw_draw_text_5x7(fb, &full, 46, 138, "TOWN PROJECTS", RSW_COL_WHITE, RSW_COL_OUTLINE_IND);
+    for (i = 0U; i < 5U; i++) {
+        bool has = (ctx->village_projects & (uint8_t)(1U << i)) != 0U;
+        int32_t px = 148 + (int32_t)i * 18;
+        render_sw_rect_fill_clip(fb, &full, px, 136, 12, 10, RSW_COL_OUTLINE_IND);
+        render_sw_rect_fill_clip(fb, &full, px + 1, 137, 10, 8, has ? k_proj_cols[i] : RSW_RGB(42, 38, 52));
+        if (has) {
+            render_sw_rect_fill_clip(fb, &full, px + 3, 139, 6, 4, RSW_COL_GOLD_HI);
+        }
+    }
+    p = 0U;
+    rsw_buf_append_u16(buf, (uint32_t)sizeof(buf), &p, (uint16_t)n_proj);
+    rsw_buf_append_str(buf, (uint32_t)sizeof(buf), &p, "/5");
+    render_sw_draw_text_5x7(fb, &full, 250, 138, buf, RSW_COL_GOLD_HI, RSW_COL_OUTLINE_IND);
+
+    /* Divider + Row 4: Sky-Skiff Best */
+    render_sw_rect_fill_clip(fb, &full, 46, 156, 228, 1, RSW_COL_STONE_MID);
+    render_sw_rect_fill_clip(fb, &full, 46, 165, 9, 9, RSW_COL_OUTLINE_IND);
+    render_sw_rect_fill_clip(fb, &full, 47, 166, 7, 7, RSW_COL_GOLD_MID);
+    render_sw_pixel_clip(fb, &full, 50, 167, RSW_COL_WHITE);
+    render_sw_draw_text_5x7(fb, &full, 60, 166, "SKY-SKIFF BEST", RSW_RGB(142, 212, 244), RSW_COL_OUTLINE_IND);
+    rsw_u16_to_dec(ctx->shooter_best, buf);
+    render_sw_draw_text_5x7(fb, &full, 218, 166, buf, RSW_COL_EMERALD, RSW_COL_OUTLINE_IND);
+
+    rsw_draw_text_centered(fb, &full, 160, 194, "A / B: CLOSE", RSW_COL_STONE_LIGHT, RSW_COL_OUTLINE_IND, 1);
+}
+
+static void rsw_render_hub_menu_overlay(uint16_t *fb, const EngineContext *ctx) {
+    static const ViewportRect full = { 0, 0, RENDER_SW_WIDTH, RENDER_SW_HEIGHT };
+    static const char *const k_comm[5] = {
+        "CARAVAN TRADE",
+        "VILLAGE RESTORATION",
+        "SKY-SKIFF ARCADE",
+        "TROPHY MUSEUM",
+        "LEAVE"
+    };
+    static const uint16_t k_comm_cols[4] = {
+        RSW_RGB(238, 178, 72),
+        RSW_COL_EMERALD,
+        RSW_RGB(118, 224, 248),
+        RSW_COL_GOLD_HI
+    };
+    static const char *const k_game[3] = {
+        "TAVERN DICE",
+        "SPIN-A-WHEEL",
+        "LEAVE"
+    };
+    static const uint16_t k_game_cols[2] = {
+        RSW_COL_WHITE,
+        RSW_COL_RUBY
+    };
+    bool is_comm = (ctx->hub_kind == 1U);
+    const char *title = is_comm ? "COMMUNITY HALL" : "GAME HALL";
+    uint8_t count = is_comm ? 5U : 3U;
+    int32_t box_h = 56 + (int32_t)count * 20;
+    int32_t box_y = (RENDER_SW_HEIGHT - box_h) / 2;
+    uint8_t i;
+
+    rsw_rect_blend_clip(fb, &full, 0, 0, RENDER_SW_WIDTH, RENDER_SW_HEIGHT, RSW_COL_OUTLINE_IND, 136U);
+    rsw_draw_stone_panel(fb, &full, 56, box_y, 208, box_h, title);
+
+    for (i = 0U; i < count; i++) {
+        bool sel = (ctx->hub_cursor == i);
+        int32_t ry = box_y + 30 + (int32_t)i * 20;
+        const char *label = is_comm ? k_comm[i] : k_game[i];
+        if (sel) {
+            render_sw_rect_fill_clip(fb, &full, 68, ry - 4, 184, 15, RSW_RGB(56, 48, 68));
+            render_sw_rect_border_clip(fb, &full, 68, ry - 4, 184, 15, RSW_COL_GOLD_DARK);
+            render_sw_draw_text_5x7(fb, &full, 72, ry, ">", RSW_COL_GOLD_HI, RSW_COL_OUTLINE_IND);
+        }
+        if (i + 1U < count) {
+            uint16_t pcol = is_comm ? k_comm_cols[i] : k_game_cols[i];
+            render_sw_rect_fill_clip(fb, &full, 84, ry + 1, 5, 5, RSW_COL_OUTLINE_IND);
+            render_sw_rect_fill_clip(fb, &full, 85, ry + 2, 3, 3, pcol);
+        }
+        render_sw_draw_text_5x7(fb, &full, 94, ry, label,
+                                sel ? RSW_COL_GOLD_HI : RSW_COL_WHITE, RSW_COL_OUTLINE_IND);
+    }
+
+    rsw_draw_text_centered(fb, &full, 160, box_y + box_h - 16,
+                           "UD:MOVE  A:OPEN  B:EXIT", RSW_COL_STONE_LIGHT, RSW_COL_OUTLINE_IND, 1);
 }
 
 /* =========================================================================
@@ -3912,6 +5449,8 @@ static void rsw_render_single_viewport(
                     tile_tint = RSW_RGB(54, 48, 68);
                     tile_tstr = 14U;
                 }
+            } else if (room->room_id == ROOM_ID_HOME && tid == TILE_HOUSE_WALL && ctx->house_wall_style != 0U) {
+                rsw_home_wall_tint(ctx->house_wall_style, &tile_tint, &tile_tstr);
             }
 
             if (rsw_is_prop_overlay_tile(tid)) {
@@ -3992,13 +5531,20 @@ static void rsw_render_single_viewport(
     }
 
     /* ------------------------------------------------------------------
-     * PASS 1.5: Grand Dungeon Exit Archways, Circular Firelight Halos &
+     * PASS 1.5: Grand Dungeon Exit Archways, Circular Firelight Halos,
+     *           v13 Home Upgrades, Village Restoration Landmarks &
      *           Handcrafted Village Market Stall Touches / Hearth Steam
      * ------------------------------------------------------------------ */
     {
         bool is_dusk_night = is_outdoor && (ctx->world_minute >= DUSK_START_MINUTE);
         bool is_village = (room->room_id == ROOM_ID_VILLAGE) && !is_dungeon;
+        bool is_home = (room->room_id == ROOM_ID_HOME) && !is_dungeon;
         uint8_t bass = (av != NULL) ? av->bass_energy : 0U;
+
+        /* Player Home woven centerpiece rug underneath furniture/actors */
+        if (is_home) {
+            rsw_draw_home_rug_clip(st->fb, r, vp_cx, vp_cy, cam_px_x, cam_px_y, ctx->house_rug_style);
+        }
 
         for (ty = t0y; ty <= t1y; ty++) {
             for (tx = t0x; tx <= t1x; tx++) {
@@ -4037,12 +5583,23 @@ static void rsw_render_single_viewport(
                     }
                 } else if (!dimmed_fog && tid == TILE_TORCH) {
                     int32_t flick = (int32_t)(((st->torch_phase >> 2) + (uint32_t)(tx * 7 + ty * 13) + (uint32_t)(bass >> 6)) & 3U);
+                    uint16_t glow_in = RSW_RGB(252, 194, 82);
+                    uint16_t glow_out = RSW_RGB(224, 96, 30);
                     int32_t rad = (is_dungeon || is_dusk_night) ? (24 + flick) : (17 + (flick & 1));
                     uint8_t alpha = is_dungeon ? 74U : (is_dusk_night ? 68U : 28U);
+                    if (is_home) {
+                        rsw_home_lantern_colors(ctx->house_lantern_col, &glow_in, &glow_out);
+                        rad = 30 + flick;
+                        alpha = 78U;
+                        if ((ctx->house_lantern_col & 3U) != 0U) {
+                            rsw_rect_blend_clip(st->fb, r, sx + 5, sy + 1, 6, 6, glow_in, 165U);
+                            render_sw_rect_fill_clip(st->fb, r, sx + 7, sy + 3, 2, 2, RSW_COL_WHITE);
+                        }
+                    }
                     rsw_draw_circular_glow_clip(st->fb, r, sx + 8, sy + 5, rad,
-                                                RSW_RGB(252, 194, 82),
-                                                RSW_RGB(224, 96, 30),
-                                                alpha);
+                                                glow_in, glow_out, alpha);
+                } else if (is_home && tid == TILE_BED) {
+                    rsw_draw_home_bed_upgrade_clip(st->fb, r, sx, sy, ctx->house_bed_tier);
                 } else if (!dimmed_fog && tid == TILE_FORGE) {
                     int32_t flick = (int32_t)(((st->torch_phase >> 1) + (uint32_t)(bass >> 5)) & 3U);
                     int32_t rad = 28 + flick;
@@ -4070,6 +5627,30 @@ static void rsw_render_single_viewport(
                     rsw_draw_market_basket_clip(st->fb, r, sx, sy, (tx == 27) ? 0U : 2U,
                                                 tod_tint, tod_str, 255U);
                 }
+            }
+        }
+
+        /* 5 Visible Village Restoration Landmarks (drawn cleanly once per frame in Pass 1.5!) */
+        if (is_village && ctx->village_projects != 0U) {
+            if ((ctx->village_projects & (uint8_t)(1U << 0)) != 0U) {
+                rsw_draw_plaza_fountain_clip(st->fb, r, vp_cx, vp_cy, cam_px_x, cam_px_y,
+                                             st->frame_count, tod_tint, tod_str);
+            }
+            if ((ctx->village_projects & (uint8_t)(1U << 1)) != 0U) {
+                rsw_draw_bridge_lanterns_clip(st->fb, r, vp_cx, vp_cy, cam_px_x, cam_px_y,
+                                              st->frame_count, is_dusk_night, tod_tint, tod_str);
+            }
+            if ((ctx->village_projects & (uint8_t)(1U << 2)) != 0U) {
+                rsw_draw_market_upgrade_clip(st->fb, r, vp_cx, vp_cy, cam_px_x, cam_px_y,
+                                             st->frame_count, tod_tint, tod_str);
+            }
+            if ((ctx->village_projects & (uint8_t)(1U << 3)) != 0U) {
+                rsw_draw_gym_banners_clip(st->fb, r, vp_cx, vp_cy, cam_px_x, cam_px_y,
+                                          st->frame_count, tod_tint, tod_str);
+            }
+            if ((ctx->village_projects & (uint8_t)(1U << 4)) != 0U) {
+                rsw_draw_relic_crown_monument_clip(st->fb, r, vp_cx, vp_cy, cam_px_x, cam_px_y,
+                                                   st->frame_count, tod_tint, tod_str);
             }
         }
     }
@@ -4517,39 +6098,57 @@ static void rsw_render_frame(
         }
     }
     if (ctx->app_mode == APP_MODE_MINIGAME) {
-        static const ViewportRect full = { 0, 0, RENDER_SW_WIDTH, RENDER_SW_HEIGHT };
-        rsw_rect_blend_clip(st->fb, &full, 0, 0, RENDER_SW_WIDTH, RENDER_SW_HEIGHT, RSW_COL_OUTLINE_IND, 130U);
-        render_sw_rect_fill_clip(st->fb, &full, 54, 62, 212, 114, RSW_COL_TEXT_BG);
-        render_sw_rect_border_clip(st->fb, &full, 54, 62, 212, 114, RSW_COL_GOLD_MID);
-        if (ctx->mini_kind == 1U) {
-            int32_t bar_x = 76;
-            int32_t bar_w = 168;
-            int32_t cur_x = bar_x + (((int32_t)ctx->mini_phase * bar_w) >> 8);
-            int32_t tgt_x = bar_x + (((int32_t)ctx->mini_target * bar_w) >> 8);
-            char sc[24];
-            sc[0] = 'H'; sc[1] = 'I'; sc[2] = 'T'; sc[3] = 'S'; sc[4] = ':'; sc[5] = ' ';
-            sc[6] = (char)('0' + (ctx->mini_score % 10U));
-            sc[7] = '/'; sc[8] = '3'; sc[9] = '\0';
-            render_sw_draw_text_5x7(st->fb, &full, 96, 74, "ANVIL RHYTHM", RSW_COL_GOLD_HI, RSW_COL_OUTLINE_IND);
-            render_sw_rect_fill_clip(st->fb, &full, bar_x, 108, bar_w, 16, RSW_RGB(34, 30, 42));
-            render_sw_rect_fill_clip(st->fb, &full, tgt_x - 14, 108, 28, 16, RSW_RGB(218, 164, 52));
-            render_sw_rect_fill_clip(st->fb, &full, cur_x - 2, 104, 5, 24, RSW_COL_WHITE);
-            render_sw_draw_text_5x7(st->fb, &full, 128, 138, sc, RSW_COL_WHITE, RSW_COL_TEXT_SHADOW);
-            render_sw_draw_text_5x7(st->fb, &full, 78, 156, "PRESS A ON GOLD!", RSW_COL_STONE_LIGHT, RSW_COL_TEXT_SHADOW);
+        if (ctx->mini_kind == 3U) {
+            rsw_render_wheel_minigame(st->fb, ctx, st->frame_count);
+        } else if (ctx->mini_kind == 4U) {
+            rsw_render_shooter_minigame(st->fb, ctx, st->frame_count);
         } else {
-            static const char *const k_w[3] = { "WAGER 10 GEMS", "WAGER 25 GEMS", "WAGER 50 GEMS" };
-            uint8_t wi;
-            render_sw_draw_text_5x7(st->fb, &full, 98, 74, "TAVERN DICE", RSW_COL_GOLD_HI, RSW_COL_OUTLINE_IND);
-            for (wi = 0U; wi < 3U; wi++) {
-                bool sel = (ctx->mini_cursor == wi);
-                int32_t wy = 98 + (int32_t)wi * 18;
-                if (sel) {
-                    render_sw_draw_text_5x7(st->fb, &full, 82, wy, ">", RSW_COL_GOLD_HI, RSW_COL_OUTLINE_IND);
+            static const ViewportRect full = { 0, 0, RENDER_SW_WIDTH, RENDER_SW_HEIGHT };
+            rsw_rect_blend_clip(st->fb, &full, 0, 0, RENDER_SW_WIDTH, RENDER_SW_HEIGHT, RSW_COL_OUTLINE_IND, 130U);
+            render_sw_rect_fill_clip(st->fb, &full, 54, 62, 212, 114, RSW_COL_TEXT_BG);
+            render_sw_rect_border_clip(st->fb, &full, 54, 62, 212, 114, RSW_COL_GOLD_MID);
+            if (ctx->mini_kind == 1U) {
+                int32_t bar_x = 76;
+                int32_t bar_w = 168;
+                int32_t cur_x = bar_x + (((int32_t)ctx->mini_phase * bar_w) >> 8);
+                int32_t tgt_x = bar_x + (((int32_t)ctx->mini_target * bar_w) >> 8);
+                char sc[24];
+                sc[0] = 'H'; sc[1] = 'I'; sc[2] = 'T'; sc[3] = 'S'; sc[4] = ':'; sc[5] = ' ';
+                sc[6] = (char)('0' + (ctx->mini_score % 10U));
+                sc[7] = '/'; sc[8] = '3'; sc[9] = '\0';
+                render_sw_draw_text_5x7(st->fb, &full, 96, 74, "ANVIL RHYTHM", RSW_COL_GOLD_HI, RSW_COL_OUTLINE_IND);
+                render_sw_rect_fill_clip(st->fb, &full, bar_x, 108, bar_w, 16, RSW_RGB(34, 30, 42));
+                render_sw_rect_fill_clip(st->fb, &full, tgt_x - 14, 108, 28, 16, RSW_RGB(218, 164, 52));
+                render_sw_rect_fill_clip(st->fb, &full, cur_x - 2, 104, 5, 24, RSW_COL_WHITE);
+                render_sw_draw_text_5x7(st->fb, &full, 128, 138, sc, RSW_COL_WHITE, RSW_COL_TEXT_SHADOW);
+                render_sw_draw_text_5x7(st->fb, &full, 78, 156, "PRESS A ON GOLD!", RSW_COL_STONE_LIGHT, RSW_COL_TEXT_SHADOW);
+            } else {
+                static const char *const k_w[3] = { "WAGER 10 GEMS", "WAGER 25 GEMS", "WAGER 50 GEMS" };
+                uint8_t wi;
+                render_sw_draw_text_5x7(st->fb, &full, 98, 74, "TAVERN DICE", RSW_COL_GOLD_HI, RSW_COL_OUTLINE_IND);
+                for (wi = 0U; wi < 3U; wi++) {
+                    bool sel = (ctx->mini_cursor == wi);
+                    int32_t wy = 98 + (int32_t)wi * 18;
+                    if (sel) {
+                        render_sw_draw_text_5x7(st->fb, &full, 82, wy, ">", RSW_COL_GOLD_HI, RSW_COL_OUTLINE_IND);
+                    }
+                    render_sw_draw_text_5x7(st->fb, &full, 94, wy, k_w[wi], sel ? RSW_COL_GOLD_HI : RSW_COL_WHITE, RSW_COL_TEXT_SHADOW);
                 }
-                render_sw_draw_text_5x7(st->fb, &full, 94, wy, k_w[wi], sel ? RSW_COL_GOLD_HI : RSW_COL_WHITE, RSW_COL_TEXT_SHADOW);
+                render_sw_draw_text_5x7(st->fb, &full, 82, 158, "A:ROLL   B:EXIT", RSW_COL_STONE_LIGHT, RSW_COL_TEXT_SHADOW);
             }
-            render_sw_draw_text_5x7(st->fb, &full, 82, 158, "A:ROLL   B:EXIT", RSW_COL_STONE_LIGHT, RSW_COL_TEXT_SHADOW);
         }
+    }
+    if (ctx->app_mode == APP_MODE_HOUSE_SHOP) {
+        rsw_render_house_shop_overlay(st->fb, ctx);
+    }
+    if (ctx->app_mode == APP_MODE_RESTORE) {
+        rsw_render_restore_overlay(st->fb, ctx);
+    }
+    if (ctx->app_mode == APP_MODE_MUSEUM) {
+        rsw_render_museum_overlay(st->fb, ctx);
+    }
+    if (ctx->app_mode == APP_MODE_HUB_MENU) {
+        rsw_render_hub_menu_overlay(st->fb, ctx);
     }
     if (ctx->app_mode == APP_MODE_CUTSCENE) {
         static const ViewportRect full = { 0, 0, RENDER_SW_WIDTH, RENDER_SW_HEIGHT };
